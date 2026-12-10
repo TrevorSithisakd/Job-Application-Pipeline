@@ -42,6 +42,10 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "FACT_BANK_EXAMPLE", tmp_path / "fact_bank.example.md")
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     monkeypatch.setattr(llm, "_client", None)
+    # Gmail is external state: the real credentials_ready() reads the developer's
+    # token.json, so without this every needs/gate assertion would depend on
+    # whether the machine running the tests happens to be signed in.
+    monkeypatch.setattr(ingest, "credentials_ready", lambda: False)
     db.init()
     return TestClient(api.app)
 
@@ -123,7 +127,8 @@ def test_settings_never_returns_the_key_itself(client, monkeypatch):
 
 def test_needs_flags_drive_the_first_run_banner(client):
     needs = client.get("/api/settings").json()["needs"]
-    assert needs == {"key": True, "profile": True, "fact_bank": True, "sources": True}
+    assert needs == {"key": True, "profile": True, "fact_bank": True,
+                     "gmail": True, "sources": True}
 
 
 def test_saving_a_key_writes_env_and_clears_the_cached_client(client, monkeypatch):
@@ -273,11 +278,12 @@ def test_saving_senders_normalises_dedupes_and_marks_configured(client):
 
 def test_scan_requires_gmail_authorisation(client, monkeypatch):
     """A browser fetch cannot complete Google's consent flow, so this has to be a
-    clear message rather than a hang or a stack trace."""
+    clear message rather than a hang or a stack trace. The message now points at
+    the in-app Connect Gmail button instead of a terminal command."""
     monkeypatch.setattr(ingest, "credentials_ready", lambda: False)
     r = client.post("/api/settings/senders/scan", json={"days": 90})
     assert r.status_code == 409
-    assert "Gmail authorization needed" in r.json()["detail"]
+    assert "Connect Gmail" in r.json()["detail"]
 
 
 def test_scan_runs_and_reports_results(client, monkeypatch):

@@ -28,17 +28,20 @@ import re
 from pathlib import Path
 
 import paths
-from paths import FACT_BANK_FILE, PROFILE_FILE, ROOT
+from paths import APP_DIR, DATA_DIR, FACT_BANK_FILE, PROFILE_FILE
 from schemas import AppSettings, EmailSource
 
-SETTINGS_FILE = ROOT / "data" / "settings.json"
+# Written by the settings form, so it belongs with the user's data — not beside
+# the code, which is read-only and temporary inside a packaged build.
+SETTINGS_FILE = DATA_DIR / "data" / "settings.json"
 
 KEY_NAME = "DEEPSEEK_API_KEY"
 
-# Example templates shipped in the repo. Used to tell "you filled this in" from
-# "this is still the demo persona seed.ensure_files() dropped here".
-PROFILE_EXAMPLE = ROOT / "data" / "profile.example.md"
-FACT_BANK_EXAMPLE = ROOT / "data" / "fact_bank.example.md"
+# Example templates shipped WITH THE CODE (hence APP_DIR, not DATA_DIR). Used to
+# tell "you filled this in" from "this is still the demo persona
+# seed.ensure_files() dropped here".
+PROFILE_EXAMPLE = APP_DIR / "data" / "profile.example.md"
+FACT_BANK_EXAMPLE = APP_DIR / "data" / "fact_bank.example.md"
 
 
 # --- structured settings -----------------------------------------------------

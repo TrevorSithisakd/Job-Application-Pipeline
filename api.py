@@ -14,8 +14,9 @@ import threading
 from datetime import date
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import (FastAPI, File, HTTPException, UploadFile, WebSocket,
+                     WebSocketDisconnect)
+from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 
 import db
@@ -49,6 +50,14 @@ DOCX_MEDIA = "application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 def list_jobs() -> list[dict]:
     """All jobs, best fit first — the board / table."""
     return db.all_jobs()
+
+
+@app.get("/api/health")
+def health() -> dict:
+    """Identifies THIS app on the port. The launcher double-click check needs to
+    tell "Job Pipeline is already running, just open a tab" apart from "something
+    else owns port 8000", and only a reply we recognise proves the difference."""
+    return {"app": "job-pipeline", "ok": True}
 
 
 @app.get("/api/stats")
@@ -176,12 +185,13 @@ class IngestReq(BaseModel):
 @app.post("/api/ingest")
 def start_ingest(payload: IngestReq) -> dict:
     """Kick off an ingest over the last `days` days. Pre-flights Gmail auth,
-    because a browser fetch can't complete the OAuth consent flow."""
+    because a browser fetch can't complete the OAuth consent flow — the sign-in
+    is a full page navigation through /api/auth/google/start."""
     if _ingest.running:
         raise HTTPException(409, "an ingest is already running")
     if not ingest.credentials_ready():
-        raise HTTPException(409, "Gmail authorization needed — run `python -m pipeline` "
-                                 "once in your terminal to sign in, then try again.")
+        raise HTTPException(409, "Gmail is not connected — open Settings → Gmail "
+                                 "and press Connect Gmail, then try again.")
     days = max(1, min(payload.days, 30))
     _ingest.start(lambda: pipeline.run(days=days, progress=_ingest.state))
     return {"started": True, "days": days}
@@ -361,10 +371,12 @@ def get_settings() -> dict:
         "profile": {k: v for k, v in profile.items() if k != "content"},
         "fact_bank": {k: v for k, v in fact_bank.items() if k != "content"},
         # What the banner needs: anything true here means setup is incomplete.
+        # Derived from settings.required_items() rather than re-deriving the
+        # rules, so the banner, the wizard's Next buttons and the server-side
+        # gate can never disagree about what "done" means. `sources` is extra
+        # here: it is worth nagging about but never blocks setup.
         "needs": {
-            "key": not settings.api_key_status()["configured"],
-            "profile": (not profile["exists"]) or profile["is_example"],
-            "fact_bank": (not fact_bank["exists"]) or fact_bank["is_example"],
+            **{item: not ok for item, ok in settings.required_items().items()},
             "sources": not s.sources_configured,
         },
     }
@@ -385,6 +397,47 @@ def complete_setup() -> dict:
         raise HTTPException(409, {"message": "Setup is not finished yet.", "missing": missing})
     settings.mark_setup_complete()
     return settings.setup_status()
+
+
+# --- Google sign-in -----------------------------------------------------------
+# Both endpoints answer with a 302 rather than JSON: they are navigated to by the
+# browser itself, not fetched by JavaScript. An OAuth consent screen has to be a
+# real page visit — it cannot happen inside a fetch().
+
+@app.get("/api/auth/google/start")
+def google_start(return_to: str = "settings") -> RedirectResponse:
+    import google_auth
+    try:
+        url = google_auth.start(return_to)
+    except FileNotFoundError as e:
+        raise HTTPException(409, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return RedirectResponse(url, status_code=302)
+
+
+@app.get("/api/auth/google/callback")
+def google_callback(state: str = "", code: str = "", error: str = "") -> RedirectResponse:
+    """Where Google sends the browser back to.
+
+    The result is reported in the query string and the destination in the hash
+    (`/?gmail=ok#/welcome`), because anything after `#` never reaches the server —
+    a `#/welcome?gmail=ok` would leave the page unable to tell success from
+    failure without parsing the fragment itself.
+    """
+    import google_auth
+    if error:                      # the user pressed Cancel, or Google refused
+        return RedirectResponse(f"/?gmail=error#/{google_auth.return_target(state)}", 302)
+    try:
+        target = google_auth.finish(state, code)
+    except ValueError:
+        # Not an error page: an unknown state is either a stale bookmark or a
+        # forged callback, and neither deserves a stack trace.
+        raise HTTPException(400, "unknown or expired sign-in attempt — start again from Settings")
+    except Exception as e:
+        print(f"[oauth] token exchange failed: {type(e).__name__}: {e}")
+        return RedirectResponse(f"/?gmail=error#/{google_auth.return_target(state)}", 302)
+    return RedirectResponse(f"/?gmail=ok#/{target}", 302)
 
 
 class KeyReq(BaseModel):
@@ -537,8 +590,8 @@ def start_scan(payload: ScanReq) -> dict:
     if _scan.running:
         raise HTTPException(409, "a scan is already running")
     if not ingest.credentials_ready():
-        raise HTTPException(409, "Gmail authorization needed — run `python -m pipeline` "
-                                 "once in your terminal to sign in, then try again.")
+        raise HTTPException(409, "Gmail is not connected — open Settings → Gmail "
+                                 "and press Connect Gmail, then try again.")
     days = max(1, min(payload.days, 365))
     _scan.start(_run_scan, days)
     return {"started": True, "days": days}
@@ -547,6 +600,43 @@ def start_scan(payload: ScanReq) -> dict:
 @app.get("/api/settings/senders/scan/status")
 def scan_status() -> dict:
     return _scan.state
+
+
+# --- app lifecycle ------------------------------------------------------------
+# The packaged .exe has no console and no window of its own, so "how do I close
+# this?" has to be answered by the browser tab. See lifecycle.py for the design.
+
+def jobs_running() -> bool:
+    """True while any background run is in flight. The launcher passes this to
+    lifecycle.arm() so closing the tab mid-ingest can't kill the run."""
+    return any(job.running for job in (_ingest, _rescore, _scan))
+
+
+@app.websocket("/api/lifecycle/ws")
+async def lifecycle_ws(websocket: WebSocket) -> None:
+    """One connection per open tab. Nothing is ever sent over it in either
+    direction — the connection's existence IS the message. receive_text() is
+    here only because something must await the socket to notice it closing."""
+    import lifecycle
+    await websocket.accept()
+    lifecycle.connect()
+    try:
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        pass
+    finally:
+        # A refresh, a closed tab and a killed browser all land here, so the
+        # count is corrected on every path out, including an unexpected error.
+        lifecycle.disconnect()
+
+
+@app.post("/api/lifecycle/quit")
+def lifecycle_quit() -> dict:
+    """The explicit Quit button. Graceful: uvicorn finishes in-flight requests,
+    so the response to this call is itself delivered before the process ends."""
+    import lifecycle
+    return {"stopping": lifecycle.quit_now()}
 
 
 # Serve the frontend LAST so it doesn't shadow the /api routes above. html=True
