@@ -18,8 +18,16 @@ from stages import factbank, ingest
 # --- fake Gmail --------------------------------------------------------------
 
 class _Exec:
-    def __init__(self, value): self._value = value
-    def execute(self): return self._value
+    """Mirrors googleapiclient's HttpRequest.execute(http=None, num_retries=0),
+    recording num_retries so tests can see whether the caller opted into the
+    library's built-in backoff."""
+
+    def __init__(self, value, retries_log):
+        self._value, self._log = value, retries_log
+
+    def execute(self, http=None, num_retries=0):
+        self._log.append(num_retries)
+        return self._value
 
 
 class _FakeMessages:
@@ -28,6 +36,7 @@ class _FakeMessages:
     def __init__(self, msgs, pages):
         self.msgs, self.pages = msgs, pages
         self.list_calls, self.get_calls = [], []
+        self.execute_retries = []       # num_retries of every .execute() call
 
     def list(self, userId, q, maxResults=100, pageToken=None):
         self.list_calls.append({"q": q, "pageToken": pageToken})
@@ -35,14 +44,15 @@ class _FakeMessages:
         body = {"messages": [{"id": i} for i in ids]}
         if nxt:
             body["nextPageToken"] = nxt
-        return _Exec(body)
+        return _Exec(body, self.execute_retries)
 
     def get(self, userId, id, format=None, metadataHeaders=None):
         self.get_calls.append({"id": id, "format": format,
                                "metadataHeaders": metadataHeaders})
         frm, subj = self.msgs[id]
         return _Exec({"payload": {"headers": [{"name": "From", "value": frm},
-                                              {"name": "Subject", "value": subj}]}})
+                                              {"name": "Subject", "value": subj}]}},
+                     self.execute_retries)
 
 
 def _fake_service(msgs, pages):
@@ -236,6 +246,27 @@ def test_fetch_paginates(monkeypatch):
 
     assert len(box.list_calls) == 2
     assert len(results) == 5, "messages beyond the first page were dropped"
+
+
+def test_scan_opts_into_gmail_retries(gmail):
+    """Gmail's per-minute quota returns a transient 403 rateLimitExceeded; the
+    client library retries it with backoff, but only when num_retries > 0."""
+    ingest.scan_senders(max_messages=50)
+    assert gmail.execute_retries, "no Gmail calls were made"
+    assert all(n == ingest.GMAIL_RETRIES > 0 for n in gmail.execute_retries)
+
+
+def test_fetch_opts_into_gmail_retries(monkeypatch):
+    """One rate-limited page used to abort the whole ingest run."""
+    msgs = {str(i): (f"S <a{i}@seek.com.au>", "jobs") for i in range(1, 6)}
+    service, box = _fake_service(msgs, PAGES)
+    monkeypatch.setattr(ingest, "_gmail_service", lambda: service)
+    monkeypatch.setattr(ingest, "extract_text", lambda payload: "body text")
+
+    ingest.fetch_job_emails(days=7)
+
+    assert len(box.execute_retries) == 2 + 5      # 2 list pages + 5 gets
+    assert all(n == ingest.GMAIL_RETRIES > 0 for n in box.execute_retries)
 
 
 def test_fetch_honours_an_explicit_query_override(monkeypatch):

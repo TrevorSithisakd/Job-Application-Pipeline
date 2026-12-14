@@ -66,6 +66,14 @@ def credentials_ready() -> bool:
 # volume never reaches it.
 MAX_MESSAGES = 500
 
+# Gmail meters calls in quota units per user per minute and answers an overrun
+# with a TRANSIENT 403 rateLimitExceeded (or 429). googleapiclient already knows
+# how to retry those — with randomised exponential backoff (sleep rand()*2**n) —
+# but only when execute() is given num_retries; the default is 0, i.e. the first
+# rate-limit kills the run. Non-transient 403s (bad auth, scope) still fail fast.
+# 5 retries waits at most ~1+2+4+8+16 s, enough for the per-minute window to roll.
+GMAIL_RETRIES = 5
+
 
 def fetch_job_emails(days: int = 7, query: str | None = None,
                      max_messages: int = MAX_MESSAGES) -> list[tuple[str, str]]:
@@ -91,7 +99,7 @@ def fetch_job_emails(days: int = 7, query: str | None = None,
     while len(messages) < max_messages:
       resp = (service.users().messages()
               .list(userId="me", q=query, maxResults=100, pageToken=page_token)
-              .execute())
+              .execute(num_retries=GMAIL_RETRIES))
       messages.extend(resp.get("messages", []))
       page_token = resp.get("nextPageToken")
       if not page_token:
@@ -101,7 +109,9 @@ def fetch_job_emails(days: int = 7, query: str | None = None,
     results = []
     for msg in messages:
       msg_id = msg["id"]
-      full = service.users().messages().get(userId="me", id=msg_id, format="full").execute()
+      full = (service.users().messages()
+              .get(userId="me", id=msg_id, format="full")
+              .execute(num_retries=GMAIL_RETRIES))
       body = extract_text(full["payload"])
 
       # Never hand a None/blank body downstream: the API rejects non-string
@@ -267,7 +277,7 @@ def scan_senders(query: str = DEFAULT_AUDIT_QUERY,
     resp = (
         service.users().messages()
         .list(userId="me", q=query, maxResults=100, pageToken=page_token)
-        .execute()
+        .execute(num_retries=GMAIL_RETRIES)
     )
     batch = resp.get("messages", [])
     for msg in batch:
@@ -277,7 +287,7 @@ def scan_senders(query: str = DEFAULT_AUDIT_QUERY,
           service.users().messages()
           .get(userId="me", id=msg["id"], format="metadata",
                metadataHeaders=["From", "Subject"])
-          .execute()
+          .execute(num_retries=GMAIL_RETRIES)
       )
       headers = {h["name"]: h["value"] for h in meta["payload"].get("headers", [])}
       display, address, domain = _parse_from(headers.get("From", ""))
