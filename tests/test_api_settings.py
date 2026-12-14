@@ -23,7 +23,7 @@ from stages import factbank, ingest
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def client(tmp_path, monkeypatch, no_llm_env):
     """A fully isolated app: temp DB, temp settings, temp .env, no real key.
 
     `paths.ENV_FILE` is the one that matters. llm._api_key() calls load_dotenv on
@@ -40,7 +40,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "FACT_BANK_FILE", tmp_path / "fact_bank.md")
     monkeypatch.setattr(settings, "PROFILE_EXAMPLE", tmp_path / "profile.example.md")
     monkeypatch.setattr(settings, "FACT_BANK_EXAMPLE", tmp_path / "fact_bank.example.md")
-    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    # no_llm_env (conftest) has already removed every provider env var
     monkeypatch.setattr(llm, "_client", None)
     # Gmail is external state: the real credentials_ready() reads the developer's
     # token.json, so without this every needs/gate assertion would depend on
@@ -96,8 +96,8 @@ def _wait(client, url, timeout=5.0):
 
 def test_app_boots_without_an_api_key(client, monkeypatch):
     """Regression: `import llm` used to raise without a key, taking api.py down
-    with it — so the server could not start and the Setup page was unreachable."""
-    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    with it — so the server could not start and the Setup page was unreachable.
+    (The client fixture clears every provider env var and points .env at a temp file.)"""
     monkeypatch.setattr(llm, "_client", None)
     assert llm.has_key() is False
 
@@ -106,20 +106,23 @@ def test_app_boots_without_an_api_key(client, monkeypatch):
     assert r.json()["needs"]["key"] is True
 
 
-def test_calls_still_fail_loudly_without_a_key(monkeypatch):
+def test_calls_still_fail_loudly_without_a_key(tmp_path, monkeypatch, no_llm_env):
     """Deferring the check must not weaken it — a stage still fails immediately
-    and says why, just at call time rather than import time."""
-    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    and says why, just at call time rather than import time.
+
+    Now goes through the real resolution path (empty temp .env, no env vars)
+    instead of stubbing _api_key, which _get_client no longer calls."""
+    monkeypatch.setattr(paths, "ENV_FILE", tmp_path / ".env")
     monkeypatch.setattr(llm, "_client", None)
-    monkeypatch.setattr(llm, "_api_key", lambda: None)
-    with pytest.raises(RuntimeError, match="DEEPSEEK_API_KEY"):
+    with pytest.raises(RuntimeError, match="No AI provider"):
         llm._get_client()
 
 
 # --- settings surface --------------------------------------------------------
 
 def test_settings_never_returns_the_key_itself(client, monkeypatch):
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-supersecret-value-here")
+    monkeypatch.setenv("LLM_API_KEY", "sk-supersecret-value-here")
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.openai.com/v1")
     body = client.get("/api/settings").json()
     assert "sk-supersecret-value-here" not in str(body)
     assert body["key"]["configured"] is True
@@ -135,7 +138,7 @@ def test_saving_a_key_writes_env_and_clears_the_cached_client(client, monkeypatc
     monkeypatch.setattr(llm, "_client", "stale-sentinel")
     r = client.post("/api/settings/key", json={"key": "sk-brand-new"})
     assert r.status_code == 200
-    assert "DEEPSEEK_API_KEY=sk-brand-new" in paths.ENV_FILE.read_text(encoding="utf-8")
+    assert "LLM_API_KEY=sk-brand-new" in paths.ENV_FILE.read_text(encoding="utf-8")
     assert llm._client is None, "cached client must be dropped or the old key keeps winning"
 
 
@@ -250,12 +253,12 @@ def test_factbank_extract_rejects_wrong_file_type(client, monkeypatch):
 
 
 def test_factbank_extract_without_a_key_is_a_clear_409(client, monkeypatch):
-    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    # the client fixture has already cleared every provider env var
     monkeypatch.setattr(llm, "_client", None)
     r = client.post("/api/settings/factbank/extract",
                     files={"file": ("cv.docx", _docx_bytes(), "application/octet-stream")})
     assert r.status_code == 409
-    assert "DEEPSEEK_API_KEY" in r.json()["detail"]
+    assert "No AI provider" in r.json()["detail"]   # says what is missing, and where to fix it
 
 
 # --- email sources -----------------------------------------------------------

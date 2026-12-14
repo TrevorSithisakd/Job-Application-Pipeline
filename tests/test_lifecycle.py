@@ -160,13 +160,24 @@ def test_reset_clears_the_state():
 def test_quit_now_is_a_no_op_when_not_armed():
     """The launcher owns arming. Under pytest nothing is armed, so a stray
     quit_now() reports that there was nothing to stop instead of exploding."""
-    assert lifecycle.quit_now() is False
+    assert lifecycle.quit_now() == "not-running"
 
 
 def test_quit_now_shuts_down_the_armed_server():
     server = StubServer()
     lifecycle.arm(server, lambda: False)
-    assert lifecycle.quit_now() is True
+    assert lifecycle.quit_now() == "stopping"
+    assert server.should_exit is True
+
+
+def test_quit_now_stops_a_registered_server_without_a_watchdog():
+    """Dev runs keep auto-exit OFF (closing a tab mustn't kill the server you're
+    working on), but the Quit button is an explicit request and must still work.
+    Registering the server and arming the watchdog are separate acts."""
+    server = StubServer()
+    lifecycle.register(server, lambda: False)
+    assert lifecycle._thread is None          # no watchdog was started
+    assert lifecycle.quit_now() == "stopping"
     assert server.should_exit is True
 
 
@@ -175,16 +186,41 @@ def test_arm_twice_leaves_only_the_latest_server():
     first, second = StubServer(), StubServer()
     lifecycle.arm(first, lambda: False)
     lifecycle.arm(second, lambda: False)
-    assert lifecycle.quit_now() is True
+    assert lifecycle.quit_now() == "stopping"
     assert second.should_exit is True
     assert first.should_exit is False
+
+
+def test_quit_is_refused_while_a_job_runs():
+    """Quit must protect a running ingest the way the watchdog does. Jobs run in
+    daemon threads, which die the instant the process exits, so stopping the
+    server mid-ingest would cut the run off partway."""
+    busy = {"now": True}
+    server = StubServer()
+    lifecycle.register(server, lambda: busy["now"])
+    assert lifecycle.quit_now() == "busy"
+    assert server.should_exit is False
+    busy["now"] = False                       # the job finished; Quit again works
+    assert lifecycle.quit_now() == "stopping"
+    assert server.should_exit is True
+
+
+def test_quit_treats_a_failing_job_probe_as_busy():
+    """Same rule as the watchdog: a probe that raises can't say no work is
+    running, so assume some is. A lingering app is recoverable; a killed run isn't."""
+    def broken():
+        raise RuntimeError("probe failed")
+    server = StubServer()
+    lifecycle.register(server, broken)
+    assert lifecycle.quit_now() == "busy"
+    assert server.should_exit is False
 
 
 def test_disarm_is_safe_to_repeat():
     lifecycle.arm(StubServer(), lambda: False)
     lifecycle.disarm()
     lifecycle.disarm()
-    assert lifecycle.quit_now() is False
+    assert lifecycle.quit_now() == "not-running"
 
 
 def test_the_timer_stops_the_server_once_the_grace_expires():
@@ -254,7 +290,7 @@ def test_quit_is_harmless_when_nothing_armed_it():
     import api
 
     with TestClient(api.app) as client:
-        assert client.post("/api/lifecycle/quit").json() == {"stopping": False}
+        assert client.post("/api/lifecycle/quit").json() == {"stopping": False, "reason": "not-running"}
 
 
 def test_quit_stops_an_armed_server():
@@ -264,8 +300,19 @@ def test_quit_stops_an_armed_server():
     server = StubServer()
     lifecycle.arm(server, lambda: False, interval=10)   # long interval: the
     with TestClient(api.app) as client:                 # button, not the timer
-        assert client.post("/api/lifecycle/quit").json() == {"stopping": True}
+        assert client.post("/api/lifecycle/quit").json() == {"stopping": True, "reason": "stopping"}
     assert server.should_exit is True
+
+
+def test_quit_endpoint_reports_busy_and_keeps_running():
+    from fastapi.testclient import TestClient
+    import api
+
+    server = StubServer()
+    lifecycle.register(server, lambda: True)
+    with TestClient(api.app) as client:
+        assert client.post("/api/lifecycle/quit").json() == {"stopping": False, "reason": "busy"}
+    assert server.should_exit is False
 
 
 def test_the_page_actually_opens_the_lifecycle_socket():

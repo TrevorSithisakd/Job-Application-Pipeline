@@ -1,6 +1,6 @@
 """LAUNCHER. Starts the local web server, opens your browser, and gets out of the way.
 
-Dev:      python run_app.py            (Ctrl+C stops it; auto-exit is OFF)
+Dev:      python run_app.py            (Quit button or Ctrl+C stops it; auto-exit is OFF)
 Packaged: double-click JobPipeline.exe (no console window; quits with the tab)
 
 Everything unusual in this file exists because of the packaged build:
@@ -122,6 +122,8 @@ def main() -> int:
     )
     server = uvicorn.Server(config)
 
+    # Quit button: always available. Auto-exit on last tab closed: frozen only.
+    lifecycle.register(server, jobs_running)
     auto_exit = FROZEN or os.environ.get("JOBPIPE_AUTO_EXIT") == "1"
     if auto_exit:
         lifecycle.arm(server, jobs_running)

@@ -163,6 +163,38 @@ _stop: threading.Event | None = None
 _thread: threading.Thread | None = None
 
 
+def register(server, jobs_running: Callable[[], bool]) -> None:
+    """Tell this module which server the Quit button stops, and how to ask
+    whether work is running. EVERY run calls this.
+
+    Kept separate from arm() on purpose. Knowing the server (so an explicit
+    Quit works) and watching for abandoned tabs (auto-exit) are two different
+    jobs. When one function did both, dev runs that left auto-exit off also
+    lost the Quit button, and the page then claimed the app had closed.
+    """
+    global _server, _jobs_running
+    _server, _jobs_running = server, jobs_running
+
+
+def _busy(jobs_running: Callable[[], bool] | None) -> bool:
+    """Is a background run in flight? The ONE check both exits use (the
+    watchdog and the Quit button), so they can't drift apart again: Quit once
+    skipped it and would have killed a running ingest.
+
+    A probe that raises tells us nothing about whether work is in flight, so
+    assume it is: a lingering process is recoverable, a killed ingest is not.
+    Reported, not swallowed, but not fatal either.
+    """
+    if jobs_running is None:
+        return False
+    try:
+        return bool(jobs_running())
+    except Exception as e:
+        print(f"lifecycle: jobs_running probe failed, assuming busy "
+              f"({type(e).__name__}: {e})")
+        return True
+
+
 def arm(server, jobs_running, interval: float = CHECK_INTERVAL) -> None:
     """Start watching. Called by run_app.py after it has a uvicorn.Server.
 
@@ -182,7 +214,7 @@ def arm(server, jobs_running, interval: float = CHECK_INTERVAL) -> None:
     global _server, _jobs_running, _stop, _thread
 
     disarm()
-    _server, _jobs_running = server, jobs_running
+    register(server, jobs_running)
     _stop = threading.Event()
     # daemon=True: if the server dies some other way, this thread must not be
     # the thing keeping a windowless process alive.
@@ -201,18 +233,22 @@ def disarm() -> None:
     _server = _jobs_running = _stop = _thread = None
 
 
-def quit_now() -> bool:
-    """Shut down immediately, skipping both graces. Backs the "Quit app" button.
+def quit_now() -> str:
+    """Shut down now, skipping both graces. Backs the "Quit" button.
 
-    Returns whether there was a server to stop — False under pytest and in any
-    other unarmed process, so a stray call is a no-op instead of an error.
+    Returns what happened, so the page can say the right thing:
+      "stopping"     the server is shutting down
+      "busy"         a background run is in flight; nothing was stopped
+      "not-running"  no server registered (pytest, or a stray call): a no-op
     """
     server = _server
     if server is None:
-        return False
+        return "not-running"
+    if _busy(_jobs_running):
+        return "busy"           # stay registered, so Quit works once it finishes
     disarm()                    # the watchdog has nothing left to decide
     server.should_exit = True
-    return True
+    return "stopping"
 
 
 def _watch(stop: threading.Event, server, jobs_running: Callable[[], bool],
@@ -224,16 +260,8 @@ def _watch(stop: threading.Event, server, jobs_running: Callable[[], bool],
     on its own stop event instead of half-acting on the new server's behalf.
     """
     while not stop.wait(interval):
-        try:
-            busy = bool(jobs_running())
-        except Exception as e:
-            # A probe that raises tells us nothing about whether work is in
-            # flight, so assume it is: a lingering process is recoverable, a
-            # killed ingest is not. Reported, not swallowed — but not fatal,
-            # because a dead watchdog thread means the app never exits at all.
-            print(f"lifecycle: jobs_running probe failed, assuming busy "
-                  f"({type(e).__name__}: {e})")
-            busy = True
+        # _busy never raises: a dead watchdog thread would mean the app never exits.
+        busy = _busy(jobs_running)
 
         with _lock:
             conns, last = _open, _last_disconnect_at

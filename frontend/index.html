@@ -105,9 +105,19 @@ function appWentAway() {
 }
 
 async function quitApp() {
-  if (!confirm("Close Job Pipeline? Any running ingest finishes first.")) return;
+  if (!confirm("Close Job Pipeline?")) return;
   LIFE.quitting = true;
-  try { await api("/api/lifecycle/quit", { method: "POST" }); } catch (e) { }
+  let r = null;
+  try { r = await api("/api/lifecycle/quit", { method: "POST" }); } catch (e) { }
+  // Only claim the app closed if the server said it is stopping.
+  if (!r || !r.stopping) {
+    LIFE.quitting = false;
+    // "busy" can happen in the exe. Only a dev run (no server registered) gets
+    // "not-running", so only that message may mention a terminal.
+    return toast(r && r.reason === "busy"
+      ? "An ingest, rescore or scan is still running. Quit again when it finishes."
+      : "The app couldn't stop itself. Close its terminal window, or press Ctrl+C in it.");
+  }
   document.body.innerHTML = `<div style="display:grid;place-items:center;height:100vh;text-align:center;font-family:var(--font-heading);font-weight:800;font-size:18px">Job Pipeline has closed.<br>
     <span style="font-weight:400;font-size:13.5px;font-family:var(--font-body);color:var(--color-neutral-700);margin-top:8px">You can close this tab.</span></div>`;
 }
@@ -271,7 +281,7 @@ function header() {
 // "you're still on the demo fact bank" need completely different reactions — the
 // second one silently produces plausible resumes for a person who doesn't exist.
 const NEEDS_COPY = {
-  key: ["No API key", "Nothing can score or draft until DeepSeek has a key."],
+  key: ["No AI provider", "Nothing can score or draft until an AI provider and its key are set up."],
   profile: ["Profile is the demo persona", "Fit scores are being judged against someone else's CV."],
   fact_bank: ["Fact bank is the demo persona", "Tailored resumes would be grounded in facts that aren't yours."],
   // Expected roughly weekly: Google expires refresh tokens for apps still in
@@ -621,7 +631,7 @@ function viewAdd() {
 // around on the board.
 
 const SETUP_TABS = [
-  ["key", "API key"],
+  ["key", "AI provider"],
   ["gmail", "Gmail"],
   ["profile", "Profile & fact bank"],
   ["prefs", "Ideal job"],
@@ -654,54 +664,182 @@ function viewSetup() {
   return tabs + `<div style="max-width:1000px;padding:26px 20px 90px">${panes[APP.setupTab]()}</div>`;
 }
 
-// --- pane: API key ---
+// --- pane: AI provider ---
+// Three steps, top to bottom: (1) pick a provider and save its key, (2) choose a
+// model for each tier, (3) test both. The key and URL are saved as a pair by the
+// server (see settings.resolve_provider). This page only ever SHOWS a masked key.
+//
+// Model fields are plain inputs with a <datalist>: the browser's own searchable
+// suggestion list. Typing "gpt" filters OpenRouter's hundreds of ids, and when a
+// provider can't list its models the same field is just a text box, so search
+// and fallback come from one built-in feature.
+//
+// APP.prov holds what this pane has fetched (model list, test result) so a
+// re-render doesn't throw it away. It resets when you pick another provider.
+const errMsg = (e) => { try { return JSON.parse(e.message).detail || e.message; } catch { return e.message; } };
+
+function provState() {
+  if (!APP.prov) APP.prov = { preset: null, models: [], listErr: "", test: null, busy: "", draft: {} };
+  return APP.prov;
+}
+
 function paneKey() {
-  const k = APP.setup.key;
-  const status = k.configured
-    ? `<span class="tag tag-outline">configured</span> <span style="font-family:monospace;font-size:12.5px">${esc(k.masked)}</span>
-       <span style="font-size:12px;color:var(--color-neutral-700)">from ${k.source === "env-file" ? ".env" : "an environment variable"}</span>`
-    : `<span class="tag tag-accent">not set</span>`;
-  // When the live key comes from a real environment variable, writing .env will
-  // not change what the app uses (load_dotenv never overrides one). Saying so
-  // beats letting someone save repeatedly and wonder why nothing changes.
-  const envWarning = k.source === "environment"
+  const st = provState();
+  const cur = APP.setup.provider, k = APP.setup.key, presets = APP.setup.presets;
+  const selId = st.preset || cur.preset || "deepseek";
+  const preset = presets.find(p => p.id === selId);            // undefined for "custom"
+  const isCurrent = selId === cur.preset;                       // is this the saved provider?
+
+  // Auto-load the model list (GET /models costs no tokens) the first time the
+  // pane shows a saved provider. st.listFor records which URL was fetched, so
+  // the re-render that the fetch itself causes doesn't start another fetch.
+  if (isCurrent && k.configured && st.listFor !== cur.base_url) {
+    st.listFor = cur.base_url;
+    setTimeout(provLoadModels);            // after this render, not during it
+  }
+
+  const options = [...presets.map(p => [p.id, p.label]), ["custom", "Custom (any OpenAI-compatible URL)"]]
+    .map(([id, label]) => `<option value="${id}" ${id === selId ? "selected" : ""}>${esc(label)}</option>`).join("");
+
+  const urlField = preset
+    ? `<div style="font-size:12px;color:var(--color-neutral-700);margin-top:6px">Sends requests to <code>${esc(preset.base_url)}</code></div>`
+    : `<div class="field" style="max-width:520px;margin-top:12px"><label>Provider URL</label>
+         <input id="p_url" class="input" placeholder="https://api.example.com/v1" value="${esc(isCurrent ? cur.base_url : "")}">
+       </div>`;
+  const untested = preset && !preset.verified
+    ? `<div style="font-size:12px;color:var(--color-neutral-700);margin-top:6px">Not tested with this app yet. It should work; the test below will tell you.</div>` : "";
+
+  const keyStatus = isCurrent && k.configured
+    ? `<span class="tag tag-outline">saved</span> <span style="font-family:monospace;font-size:12.5px">${esc(k.masked)}</span>
+       <span style="font-size:12px;color:var(--color-neutral-700)">leave the box empty to keep it</span>`
+    : `<span class="tag tag-accent">no key yet</span>`;
+  // A complete pair set as real environment variables wins over .env, so saving
+  // here would appear to do nothing. Saying so beats repeated silent saves.
+  const envWarning = isCurrent && k.source === "environment"
     ? `<div style="margin-top:10px;padding:10px 12px;background:var(--color-neutral-100);font-size:12.5px;border-left:3px solid var(--color-accent)">
-         The key in use comes from an environment variable, which takes priority over <code>.env</code>.
-         Saving here writes <code>.env</code>, but the environment variable will keep winning until it is unset.
+         This key comes from an environment variable, which takes priority over <code>.env</code>. Saving here won't change it until that variable is removed.
        </div>` : "";
-  return paneHead("DeepSeek API key",
-    `Every stage calls one provider. The key is written to <code>.env</code> in the project root, which is gitignored, so it never enters the repo. A real environment variable still takes priority.`)
-    + `<div style="margin-bottom:16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">${status}</div>
-    ${envWarning}
-    <div class="field" style="max-width:520px;margin-top:16px"><label>API key</label>
-      <input id="s_key" class="input" type="password" placeholder="sk-…" autocomplete="off">
-    </div>
-    <div style="font-size:12px;color:var(--color-neutral-700);margin-top:6px">Get one at <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">platform.deepseek.com/api_keys</a></div>
-    <hr class="hr">
-    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-      <button class="btn btn-primary" onclick="saveKey()">Save key</button>
-      <button class="btn btn-secondary" onclick="testKey()" ${k.configured ? "" : "disabled"}>Test key</button>
-      <span id="keyresult" style="font-size:12.5px;color:var(--color-neutral-700)"></span>
-    </div>`;
+  const configError = k.error
+    ? `<div style="margin-top:10px;padding:10px 12px;background:var(--color-neutral-100);font-size:12.5px;border-left:3px solid var(--color-accent)">${esc(k.error)}</div>` : "";
+
+  // Model fields: saved names if this is the saved provider, else the preset's defaults.
+  // A name typed but not yet saved (st.draft) wins, so a re-render doesn't wipe it.
+  const base = isCurrent ? cur.models : { cheap: (preset && preset.cheap) || "", quality: (preset && preset.quality) || "" };
+  const m = { cheap: st.draft.p_cheap || base.cheap, quality: st.draft.p_quality || base.quality };
+  const listed = st.models.length;
+  const notListed = (v) => listed && v && !st.models.includes(v)
+    ? `<div style="font-size:11.5px;color:var(--color-accent);margin-top:4px">Not in this provider's list. Check the spelling.</div>` : "";
+  const listNote = st.listErr
+      ? `✗ ${esc(st.listErr)} You can still type a model name. <a href="#" onclick="provState().listFor=null;render();return false">Try again</a>`
+    : listed ? `${listed} models available. Click a box to see them all, or type to search.`
+    : isCurrent && k.configured ? "Loading this provider's model list…"
+    : "Save a key first, then the model list loads.";
+
+  const tierLine = (label, r) => !r ? "" : r.ok
+    ? `<div style="font-size:13px">✓ <strong>${label}</strong> <code>${esc(r.model)}</code> answered</div>`
+    : `<div style="font-size:13px">✗ <strong>${label}</strong> <code>${esc(r.model)}</code>: ${esc(r.error)}</div>`;
+  const testOut = st.test ? `<div style="margin-top:12px;display:grid;gap:6px">
+      ${tierLine("Fast model", st.test.tiers.cheap)}${tierLine("Writing model", st.test.tiers.quality)}</div>` : "";
+
+  return paneHead("AI provider",
+    `Every stage (scoring, drafting, grounding) is a call to one AI provider. Pick yours, paste its API key, and choose two models: a fast one for high-volume work and a stronger one for writing resumes. The key is saved on this computer only.`)
+    + `<div class="field" style="max-width:520px"><label>1 · Provider</label>
+        <select id="p_preset" class="input" onchange="provPick(this.value)">${options}</select>
+      </div>
+      ${urlField}${untested}
+      <div style="margin:16px 0 8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">${keyStatus}</div>
+      ${envWarning}${configError}
+      <div class="field" style="max-width:520px;margin-top:8px"><label>API key</label>
+        <input id="p_key" class="input" type="password" placeholder="Paste your key" autocomplete="off">
+      </div>
+      ${preset ? `<div style="font-size:12px;color:var(--color-neutral-700);margin-top:6px">Get one at <a href="${esc(preset.key_url)}" target="_blank" rel="noopener">${esc(preset.key_url.replace(/^https:\/\//, ""))}</a></div>` : ""}
+      <div style="margin-top:12px"><button class="btn btn-primary" onclick="provSave()" ${st.busy ? "disabled" : ""}>${st.busy === "save" ? "Saving…" : "Save provider"}</button></div>
+      <hr class="hr">
+      <div style="font-size:13px;font-weight:700;margin-bottom:8px">2 · Models</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px 24px;max-width:760px">
+        <div class="field"><label>Fast model (parsing, scoring)</label>
+          <input id="p_cheap" class="input" list="p_models" value="${esc(m.cheap)}" autocomplete="off" onfocus="modelFocus(this)" onblur="modelBlur(this)">${notListed(m.cheap)}</div>
+        <div class="field"><label>Writing model (resume drafts)</label>
+          <input id="p_quality" class="input" list="p_models" value="${esc(m.quality)}" autocomplete="off" onfocus="modelFocus(this)" onblur="modelBlur(this)">${notListed(m.quality)}</div>
+      </div>
+      <datalist id="p_models">${st.models.map(id => `<option value="${esc(id)}">`).join("")}</datalist>
+      <div style="font-size:12px;color:var(--color-neutral-700);margin-top:8px">${listNote}</div>
+      <hr class="hr">
+      <div style="font-size:13px;font-weight:700;margin-bottom:8px">3 · Test</div>
+      <button class="btn btn-secondary" onclick="provTest()" ${!isCurrent || st.busy ? "disabled" : ""}>${st.busy === "test" ? "Testing both models…" : "Save models & test"}</button>
+      <span style="font-size:12px;color:var(--color-neutral-700);margin-left:10px">Sends one tiny message to each model.</span>
+      ${testOut}`;
 }
 
-async function saveKey() {
-  const key = val("s_key");
-  if (!key) return toast("Paste a key first.");
-  try {
-    await api("/api/settings/key", jsonReq("POST", { key }));
-    await loadSetup(false); toast("Key saved."); render();
-  } catch (e) { toast("Could not save key."); }
+function provPick(id) {
+  APP.prov = { preset: id, models: [], listErr: "", test: null, busy: "", draft: {} };
+  render();
 }
 
-async function testKey() {
-  const el = $("keyresult"); el.textContent = "testing…";
-  try {
-    const r = await api("/api/settings/key/test", { method: "POST" });
-    el.textContent = r.ok ? `✓ key works — model replied "${r.reply}"` : `✗ ${r.error}`;
-    el.style.color = r.ok ? "var(--color-accent)" : "var(--color-neutral-800)";
-  } catch (e) { el.textContent = "✗ request failed"; }
+// Clear on click. A <datalist> only suggests entries matching what's already in
+// the box, so a box holding "deepseek-v4-pro" offers just that one name. On
+// focus, the name moves to the grey placeholder and the box empties, so the
+// whole list shows. On blur, an untouched box gets its name back.
+function modelFocus(el) {
+  el.dataset.prev = el.value;
+  el.placeholder = el.value;
+  el.value = "";
 }
+function modelBlur(el) {
+  if (!el.value.trim()) el.value = el.dataset.prev || "";
+  el.placeholder = "";
+  provState().draft[el.id] = el.value;
+}
+
+async function provSave() {
+  const st = provState();
+  const cur = APP.setup.provider;
+  const selId = st.preset || cur.preset || "deepseek";
+  const preset = APP.setup.presets.find(p => p.id === selId);
+  const base_url = preset ? preset.base_url : val("p_url");
+  if (!base_url) return toast("Enter the provider's URL.");
+  const key = val("p_key");       // read BEFORE re-rendering, which clears the box
+  st.busy = "save"; render();
+  try {
+    const saved = await api("/api/settings/provider", jsonReq("PUT", { base_url, key }));
+    // A preset with known defaults (DeepSeek) gets them saved straight away, so
+    // the test works without typing model names. Others pick from the live list.
+    if (preset && preset.cheap && preset.id !== cur.preset)
+      await api("/api/settings/models", jsonReq("PUT", { cheap: preset.cheap, quality: preset.quality }));
+    await loadSetup(false);
+    st.preset = APP.setup.provider.preset; st.test = null; st.busy = "";
+    // Forget the old list: a new key may see different models. The render
+    // below triggers the auto-load in paneKey.
+    st.models = []; st.listErr = ""; st.listFor = null;
+    render();
+    toast(saved.key_checked ? "Provider saved. The key works."
+      : "Provider saved. This provider couldn't check the key, so the test below will.");
+  } catch (e) { st.busy = ""; render(); toast(errMsg(e)); }
+}
+
+async function provLoadModels() {
+  const st = provState();
+  try {
+    const r = await api("/api/settings/provider/models");
+    st.models = r.ok ? r.models : [];
+    st.listErr = r.ok ? "" : r.error;
+  } catch (e) { st.models = []; st.listErr = errMsg(e); }
+  render();
+}
+
+async function provTest() {
+  const st = provState();
+  const cheap = val("p_cheap"), quality = val("p_quality");     // read before re-render
+  if (!cheap || !quality) return toast("Choose both models first.");
+  st.busy = "test"; st.test = null; render();
+  try {
+    await api("/api/settings/models", jsonReq("PUT", { cheap, quality }));
+    st.test = await api("/api/settings/provider/test", { method: "POST" });
+    await loadSetup(false);
+  } catch (e) { toast(errMsg(e)); }
+  st.busy = ""; render();
+}
+
 
 // --- pane: Gmail ---
 function paneGmail() {
@@ -1131,7 +1269,7 @@ async function runScan() {
 // email sources because scanning the inbox needs a connection.
 const WIZ = [
   { k: "intro",   label: "Welcome",  pane: paneIntro },
-  { k: "key",     label: "API key",  pane: paneKey },
+  { k: "key",     label: "AI provider", pane: paneKey },
   { k: "gmail",   label: "Gmail",    pane: paneGmail },
   { k: "profile", label: "You",      pane: paneProfile },
   { k: "prefs",   label: "Ideal job", pane: panePrefs, optional: true },
@@ -1195,7 +1333,7 @@ function viewWelcome() {
 
 function paneIntro() {
   const rows = [
-    ["A DeepSeek API key", "Every stage — scoring, drafting, grounding — is one provider call."],
+    ["An AI provider", "DeepSeek, OpenAI, Gemini, OpenRouter or any compatible service, plus its API key. Every stage is a call to it."],
     ["Gmail access", "Read-only, so job alerts can be ingested from your inbox."],
     ["A profile", "What fit scoring judges a role against."],
     ["A fact bank", "The only source a tailored resume may draw on."],

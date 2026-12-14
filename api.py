@@ -11,15 +11,18 @@ from __future__ import annotations
 import copy
 import json
 import threading
+from dataclasses import asdict
 from datetime import date
 from pathlib import Path
 
+import openai
 from fastapi import (FastAPI, File, HTTPException, UploadFile, WebSocket,
                      WebSocketDisconnect)
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 
 import db
+import providers
 import seed
 import settings
 from paths import ROOT
@@ -360,6 +363,8 @@ def get_settings() -> dict:
     fact_bank = settings.get_fact_bank()
     return {
         "key": settings.api_key_status(),
+        "provider": _provider_summary(),
+        "presets": [asdict(p) for p in providers.PRESETS],
         "preferences": s.preferences.model_dump(),
         "rubric": s.rubric.model_dump(),
         "email_sources": [e.model_dump() for e in s.email_sources],
@@ -463,6 +468,81 @@ def test_key() -> dict:
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
     return {"ok": True, "reply": (reply or "").strip()[:80]}
+
+
+# --- AI provider (the "AI provider" pane) -------------------------------------
+# Minimal on purpose: save, list models, test. The "verified" flag that will gate
+# the wizard comes later; for now the pane just reports what the test found.
+
+def _provider_summary() -> dict:
+    """The current provider as the pane shows it. Never includes the key."""
+    url = settings.api_key_status().get("base_url")
+    return {"base_url": url, "preset": providers.preset_for(url),
+            "models": settings.load().llm_models.model_dump()}
+
+
+class ProviderReq(BaseModel):
+    base_url: str
+    key: str = ""
+
+
+@app.put("/api/settings/provider")
+def save_provider(payload: ProviderReq) -> dict:
+    """Save the provider URL and its key, as the pair they are.
+
+    A blank key re-saves the CURRENT key, but only for the same URL. The saved
+    key belongs to that provider, so carrying it over to a different URL would
+    send one provider's key to another.
+    """
+    try:
+        url = settings.normalize_base_url(payload.base_url)
+        key = payload.key.strip()
+        if not key:
+            current = settings.resolve_provider()
+            if current is None or current.base_url != url:
+                raise ValueError("Paste the API key for this provider.")
+            key = current.key
+        # Check the key with the provider BEFORE writing it, so a refused key
+        # never reaches .env. Only a refusal blocks; see llm.check_key.
+        checked = llm.check_key(url, key)
+        settings.set_provider(url, key)
+    except ValueError as e:                  # includes ProviderConfigError
+        raise HTTPException(400, str(e))
+    except llm.KeyRefused as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "key_checked": checked,
+            "key": settings.api_key_status(), "provider": _provider_summary()}
+
+
+class ModelsReq(BaseModel):
+    cheap: str
+    quality: str
+
+
+@app.put("/api/settings/models")
+def save_models(payload: ModelsReq) -> dict:
+    """Which model each tier calls. Blank names are a 400."""
+    try:
+        settings.set_models(payload.cheap, payload.quality)
+    except ValueError as e:                  # pydantic's ValidationError is a ValueError
+        raise HTTPException(400, "Both model names are needed.") from e
+    return {"ok": True, "provider": _provider_summary()}
+
+
+@app.get("/api/settings/provider/models")
+def provider_models() -> dict:
+    """The models the saved key can use, for the pane's dropdowns. A failure is
+    an answer for the pane to show ({ok: false, error}), not a 500."""
+    try:
+        return {"ok": True, "models": llm.list_models()}
+    except (openai.APIError, settings.ProviderConfigError, RuntimeError) as e:
+        return {"ok": False, "error": llm.describe_error(e)}
+
+
+@app.post("/api/settings/provider/test")
+def provider_test() -> dict:
+    """One tiny call through each tier, reported separately."""
+    return llm.test_tiers()
 
 
 @app.put("/api/settings/preferences")
@@ -634,9 +714,12 @@ async def lifecycle_ws(websocket: WebSocket) -> None:
 @app.post("/api/lifecycle/quit")
 def lifecycle_quit() -> dict:
     """The explicit Quit button. Graceful: uvicorn finishes in-flight requests,
-    so the response to this call is itself delivered before the process ends."""
+    so the response to this call is itself delivered before the process ends.
+    Refused while an ingest/rescore/scan runs ("reason": "busy"): those run in
+    daemon threads, which the process exit would kill partway through."""
     import lifecycle
-    return {"stopping": lifecycle.quit_now()}
+    reason = lifecycle.quit_now()
+    return {"stopping": reason == "stopping", "reason": reason}
 
 
 # Serve the frontend LAST so it doesn't shadow the /api routes above. html=True
