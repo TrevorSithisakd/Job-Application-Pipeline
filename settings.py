@@ -2,10 +2,11 @@
 
 TWO stores, because the two kinds of value want different homes:
 
-  API key   -> .env          Already gitignored, already what llm.py reads, and
-                             already what the README and Privacy section promise.
-                             A real environment variable still wins over the file
-                             (load_dotenv does not override).
+  API key + the URL it is sent to -> .env    Always stored and read as a PAIR
+                             (a key paired with the wrong URL leaks the key).
+                             Already gitignored, and already what the README and
+                             Privacy section promise. A complete pair in the real
+                             environment still wins over the file.
   Everything else -> data/settings.json   Structured, non-secret, validated
                              through the pydantic models in schemas.py.
 
@@ -25,20 +26,31 @@ from __future__ import annotations
 import json
 import os
 import re
+from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlparse
+
+from dotenv import dotenv_values
 
 import paths
-from paths import FACT_BANK_FILE, PROFILE_FILE, ROOT
-from schemas import AppSettings, EmailSource
+from paths import APP_DIR, DATA_DIR, FACT_BANK_FILE, PROFILE_FILE
+from schemas import AppSettings, EmailSource, LLMModels
 
-SETTINGS_FILE = ROOT / "data" / "settings.json"
+# Written by the settings form, so it belongs with the user's data — not beside
+# the code, which is read-only and temporary inside a packaged build.
+SETTINGS_FILE = DATA_DIR / "data" / "settings.json"
 
-KEY_NAME = "DEEPSEEK_API_KEY"
+KEY_NAME = "LLM_API_KEY"
+URL_NAME = "LLM_BASE_URL"
+LEGACY_KEY_NAME = "DEEPSEEK_API_KEY"     # pre-provider installs; always means DeepSeek
+DEEPSEEK_BASE_URL = "https://api.deepseek.com"
+_LOOPBACK_HOSTS = ("localhost", "127.0.0.1")
 
-# Example templates shipped in the repo. Used to tell "you filled this in" from
-# "this is still the demo persona seed.ensure_files() dropped here".
-PROFILE_EXAMPLE = ROOT / "data" / "profile.example.md"
-FACT_BANK_EXAMPLE = ROOT / "data" / "fact_bank.example.md"
+# Example templates shipped WITH THE CODE (hence APP_DIR, not DATA_DIR). Used to
+# tell "you filled this in" from "this is still the demo persona
+# seed.ensure_files() dropped here".
+PROFILE_EXAMPLE = APP_DIR / "data" / "profile.example.md"
+FACT_BANK_EXAMPLE = APP_DIR / "data" / "fact_bank.example.md"
 
 
 # --- structured settings -----------------------------------------------------
@@ -72,73 +84,212 @@ def save(settings: AppSettings) -> AppSettings:
     return settings
 
 
-# --- API key (.env) ----------------------------------------------------------
+def set_models(cheap: str, quality: str) -> AppSettings:
+    """Save which model each tier calls. Blank names raise (pydantic's
+    ValidationError is a ValueError), so the API can answer 400."""
+    s = load()
+    s.llm_models = LLMModels(cheap=cheap, quality=quality)
+    return save(s)
 
-_KEY_LINE = re.compile(rf"^\s*(export\s+)?{KEY_NAME}\s*=", re.IGNORECASE)
+
+# --- AI provider: key + URL (.env) -------------------------------------------
+#
+# The key and the URL it is sent to are stored TOGETHER, in .env, and are always
+# written together. If they could drift apart (say the URL lived in settings.json
+# and that file got reset to defaults), the next call would send one provider's
+# key to another provider's servers.
+#
+# Migration: installs from before this change have only DEEPSEEK_API_KEY. That
+# legacy name means DeepSeek, always. The new LLM_API_KEY has no implied
+# destination, so without LLM_BASE_URL the app refuses to call at all.
+
+class ProviderConfigError(ValueError):
+    """The provider settings are unusable: bad URL, or a key with no URL.
+    A ValueError, so the API layer's existing `except ValueError -> 400` holds."""
 
 
-def set_api_key(key: str) -> None:
-    """Write the key into .env, preserving every other line.
+@dataclass(frozen=True)
+class Provider:
+    base_url: str
+    key: str
+    key_name: str          # which env var supplied the key (for status display)
 
-    Rewrites only the DEEPSEEK_API_KEY line rather than regenerating the file,
-    because .env is hand-edited and may hold comments or unrelated variables that
-    a blind overwrite would destroy.
 
-    Also updates os.environ: load_dotenv will not override an already-set
-    variable, so without this the OLD key would keep winning for the life of the
-    process and the Setup pane would look broken.
+def _env_line(name: str) -> re.Pattern:
+    return re.compile(rf"^\s*(export\s+)?{re.escape(name)}\s*=", re.IGNORECASE)
+
+
+def _write_env(values: dict[str, str], remove: tuple[str, ...] = ()) -> None:
+    """Set some .env variables and delete others, preserving every other line.
+
+    Rewrites individual lines rather than regenerating the file, because .env is
+    hand-edited and may hold comments or unrelated variables that a blind
+    overwrite would destroy. A second line for the same name is dropped, so the
+    file never holds two competing values.
+
+    Also updates os.environ with the same values, as a complete pair.
+    resolve_provider checks the environment before the file, so a stale pair
+    there (from the shell, or an earlier save) would otherwise keep winning for
+    the life of the process and the Settings pane would look broken. Writing
+    both names together means the environment can never hold half of one pair
+    and half of another.
     """
-    key = (key or "").strip()
-    if not key:
-        raise ValueError("API key is empty.")
-
     lines = (paths.ENV_FILE.read_text(encoding="utf-8").splitlines()
              if paths.ENV_FILE.exists() else [])
-    new_line = f"{KEY_NAME}={key}"
-    replaced = False
-    for i, line in enumerate(lines):
-        if _KEY_LINE.match(line):
-            lines[i] = new_line
-            replaced = True
-            break
-    if not replaced:
-        lines.append(new_line)
+    managed = {name: _env_line(name) for name in (*values, *remove)}
+    pending = dict(values)
+    out = []
+    for line in lines:
+        name = next((n for n, rx in managed.items() if rx.match(line)), None)
+        if name is None:
+            out.append(line)
+        elif name in pending:
+            out.append(f"{name}={pending.pop(name)}")
+        # else: a removed name, or a duplicate of one already written: drop it
+    out.extend(f"{name}={value}" for name, value in pending.items())
 
-    paths.ENV_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    os.environ[KEY_NAME] = key
+    paths.ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
+    paths.ENV_FILE.write_text("\n".join(out) + "\n", encoding="utf-8")
+    for name, value in values.items():
+        os.environ[name] = value
+    for name in remove:
+        os.environ.pop(name, None)
 
-    # Drop llm.py's cached client so the next call uses the key just written.
-    # Imported here, not at module top: settings.py must stay importable without
-    # a configured key (api.py imports it during boot).
+    # Drop llm.py's cached client. llm also keys its cache on (url, key), so
+    # this is belt and braces. Imported here, not at module top: settings.py
+    # must stay importable without a configured provider (api.py imports it at boot).
     import llm
     llm.reset_client()
 
 
-def api_key_status() -> dict:
-    """What the Setup pane shows about the key: whether one is set, a masked
-    preview, and where it came from. Never returns the key itself — it is a
-    secret, and the pane only needs to confirm which one is loaded.
+def normalize_base_url(raw: str) -> str:
+    """Validate and tidy a provider URL, or raise ProviderConfigError.
 
-    `source` matters: when the key comes from a real environment variable
-    (set in the shell or system settings), writing .env will NOT change what the app uses, so the
-    UI has to say so instead of silently no-opping.
+    https only, except plain http to this machine itself (localhost / 127.0.0.1),
+    which Phase 2's local model servers need. Plain http to anywhere else would
+    send the API key across the network in clear text.
     """
-    import llm
-    key = llm._api_key()
+    url = (raw or "").strip().rstrip("/")
+    # Check the raw string BEFORE urlparse: it silently strips \n, \r and \t,
+    # so a value with a newline would pass validation and still be written.
+    _reject_control_chars(url, "provider URL")
+    parts = urlparse(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ProviderConfigError(
+            f"'{raw}' is not a valid provider URL. It should look like https://api.example.com/v1")
+    if parts.scheme == "http" and parts.hostname not in _LOOPBACK_HOSTS:
+        raise ProviderConfigError(
+            "Use https:// for online providers. Plain http:// is only allowed for "
+            "a model server on this computer (localhost).")
+    return url
+
+
+def resolve_provider() -> Provider | None:
+    """Where calls go and with which key, or None if no key is set.
+
+    The key and its URL are always taken from the SAME source. Sources are
+    checked in order: the real environment first (as before, a variable set in
+    the shell still wins), then .env. Within each, the new pair wins over the
+    legacy key.
+
+    Why not load_dotenv: it copies each .env variable into os.environ only where
+    that name is not already set. So a shell with only LLM_API_KEY=A plus a .env
+    holding the pair (B, URL2) used to resolve to A + URL2, sending a key to a
+    URL it was never saved with. Reading the file directly keeps each pair
+    intact.
+
+    Re-reads .env on every call (no caching), because the Settings pane rewrites
+    it at runtime.
+    """
+    file_vals = (dotenv_values(paths.ENV_FILE) if paths.ENV_FILE.exists() else {})
+    for source_name, source in (("the environment", os.environ), (".env", file_vals)):
+        key = _clean(source.get(KEY_NAME))
+        if key:
+            url = _clean(source.get(URL_NAME))
+            if not url:
+                raise ProviderConfigError(
+                    f"{KEY_NAME} is set in {source_name} but {URL_NAME} is not, so there "
+                    "is no way to know which provider the key belongs to. Choose your "
+                    "provider again in Settings.")
+            return Provider(normalize_base_url(url), key, KEY_NAME)
+        legacy = _clean(source.get(LEGACY_KEY_NAME))
+        if legacy:
+            return Provider(DEEPSEEK_BASE_URL, legacy, LEGACY_KEY_NAME)
+    return None
+
+
+def _clean(value: str | None) -> str | None:
+    return value.strip() if value and value.strip() else None
+
+
+def _reject_control_chars(value: str, what: str) -> None:
+    """.env is line-based: a newline inside a value becomes a second line that
+    can override the URL or key just written. Keys and URLs never contain
+    whitespace or control characters, so any of them means a bad paste."""
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise ProviderConfigError(
+            f"The {what} contains spaces or line breaks. Copy it again, without them.")
+
+
+def set_provider(base_url: str, key: str) -> None:
+    """Point the app at a provider: the URL and its key, written as a pair.
+    Validates both BEFORE writing, so bad input leaves .env untouched."""
+    url = normalize_base_url(base_url)
+    key = (key or "").strip()
     if not key:
-        return {"configured": False, "masked": "", "source": None}
+        raise ValueError("API key is empty.")
+    _reject_control_chars(key, "API key")
+    _write_env({URL_NAME: url, KEY_NAME: key}, remove=(LEGACY_KEY_NAME,))
 
-    in_env_file = False
-    if paths.ENV_FILE.exists():
-        in_env_file = any(_KEY_LINE.match(ln)
-                          for ln in paths.ENV_FILE.read_text(encoding="utf-8").splitlines())
-    # An env var set outside the file wins; say which one is actually live.
-    from dotenv import dotenv_values
-    file_val = dotenv_values(paths.ENV_FILE).get(KEY_NAME) if paths.ENV_FILE.exists() else None
-    source = "env-file" if (in_env_file and file_val == key) else "environment"
 
+def set_api_key(key: str) -> None:
+    """Change the key for the CURRENT provider, keeping its URL.
+
+    With no URL configured yet (a fresh install, or a legacy DeepSeek-only one),
+    the current provider is DeepSeek, because that is all this app used to
+    support. The URL is then written explicitly, so the key is never left
+    without a destination.
+
+    Goes through resolve_provider() rather than reading the env vars directly,
+    so it applies exactly the same rules, including loading .env first. (Reading
+    os.environ alone missed a URL that existed only in the file, and silently
+    re-pointed the new key at DeepSeek.) A broken config (key with no URL)
+    raises here too: guessing the destination is the one thing this must not do.
+    """
+    current = resolve_provider()
+    url = current.base_url if current else DEEPSEEK_BASE_URL
+    set_provider(url, key)
+
+
+def api_key_status() -> dict:
+    """What the Settings pane shows about the provider: whether a key is set, a
+    masked preview, where it came from, and which URL it goes to. Never returns
+    the key itself. It is a secret, and the pane only needs to confirm which one
+    is loaded.
+
+    `source` matters: when the key comes from a real environment variable (set in
+    the shell or system settings), writing .env will NOT change what the app
+    uses, so the UI has to say so instead of silently doing nothing.
+
+    A broken config is reported as `error`, never raised: this runs on every
+    page load, and a 500 there would blank the very page that fixes it.
+    """
+    try:
+        provider = resolve_provider()
+    except ProviderConfigError as e:
+        return {"configured": False, "masked": "", "source": None,
+                "base_url": None, "error": str(e)}
+    if provider is None:
+        return {"configured": False, "masked": "", "source": None, "base_url": None}
+
+    file_val = (dotenv_values(paths.ENV_FILE).get(provider.key_name)
+                if paths.ENV_FILE.exists() else None)
+    source = "env-file" if file_val == provider.key else "environment"
+
+    key = provider.key
     masked = f"{key[:6]}…{key[-4:]}" if len(key) > 12 else "set"
-    return {"configured": True, "masked": masked, "source": source}
+    return {"configured": True, "masked": masked, "source": source,
+            "base_url": provider.base_url}
 
 
 # --- profile / fact bank markdown -------------------------------------------

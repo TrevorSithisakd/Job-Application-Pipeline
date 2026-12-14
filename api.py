@@ -11,14 +11,18 @@ from __future__ import annotations
 import copy
 import json
 import threading
+from dataclasses import asdict
 from datetime import date
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+import openai
+from fastapi import (FastAPI, File, HTTPException, UploadFile, WebSocket,
+                     WebSocketDisconnect)
+from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 
 import db
+import providers
 import seed
 import settings
 from paths import ROOT
@@ -49,6 +53,14 @@ DOCX_MEDIA = "application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 def list_jobs() -> list[dict]:
     """All jobs, best fit first — the board / table."""
     return db.all_jobs()
+
+
+@app.get("/api/health")
+def health() -> dict:
+    """Identifies THIS app on the port. The launcher double-click check needs to
+    tell "Job Pipeline is already running, just open a tab" apart from "something
+    else owns port 8000", and only a reply we recognise proves the difference."""
+    return {"app": "job-pipeline", "ok": True}
 
 
 @app.get("/api/stats")
@@ -176,12 +188,13 @@ class IngestReq(BaseModel):
 @app.post("/api/ingest")
 def start_ingest(payload: IngestReq) -> dict:
     """Kick off an ingest over the last `days` days. Pre-flights Gmail auth,
-    because a browser fetch can't complete the OAuth consent flow."""
+    because a browser fetch can't complete the OAuth consent flow — the sign-in
+    is a full page navigation through /api/auth/google/start."""
     if _ingest.running:
         raise HTTPException(409, "an ingest is already running")
     if not ingest.credentials_ready():
-        raise HTTPException(409, "Gmail authorization needed — run `python -m pipeline` "
-                                 "once in your terminal to sign in, then try again.")
+        raise HTTPException(409, "Gmail is not connected — open Settings → Gmail "
+                                 "and press Connect Gmail, then try again.")
     days = max(1, min(payload.days, 30))
     _ingest.start(lambda: pipeline.run(days=days, progress=_ingest.state))
     return {"started": True, "days": days}
@@ -350,6 +363,8 @@ def get_settings() -> dict:
     fact_bank = settings.get_fact_bank()
     return {
         "key": settings.api_key_status(),
+        "provider": _provider_summary(),
+        "presets": [asdict(p) for p in providers.PRESETS],
         "preferences": s.preferences.model_dump(),
         "rubric": s.rubric.model_dump(),
         "email_sources": [e.model_dump() for e in s.email_sources],
@@ -361,10 +376,12 @@ def get_settings() -> dict:
         "profile": {k: v for k, v in profile.items() if k != "content"},
         "fact_bank": {k: v for k, v in fact_bank.items() if k != "content"},
         # What the banner needs: anything true here means setup is incomplete.
+        # Derived from settings.required_items() rather than re-deriving the
+        # rules, so the banner, the wizard's Next buttons and the server-side
+        # gate can never disagree about what "done" means. `sources` is extra
+        # here: it is worth nagging about but never blocks setup.
         "needs": {
-            "key": not settings.api_key_status()["configured"],
-            "profile": (not profile["exists"]) or profile["is_example"],
-            "fact_bank": (not fact_bank["exists"]) or fact_bank["is_example"],
+            **{item: not ok for item, ok in settings.required_items().items()},
             "sources": not s.sources_configured,
         },
     }
@@ -385,6 +402,47 @@ def complete_setup() -> dict:
         raise HTTPException(409, {"message": "Setup is not finished yet.", "missing": missing})
     settings.mark_setup_complete()
     return settings.setup_status()
+
+
+# --- Google sign-in -----------------------------------------------------------
+# Both endpoints answer with a 302 rather than JSON: they are navigated to by the
+# browser itself, not fetched by JavaScript. An OAuth consent screen has to be a
+# real page visit — it cannot happen inside a fetch().
+
+@app.get("/api/auth/google/start")
+def google_start(return_to: str = "settings") -> RedirectResponse:
+    import google_auth
+    try:
+        url = google_auth.start(return_to)
+    except FileNotFoundError as e:
+        raise HTTPException(409, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return RedirectResponse(url, status_code=302)
+
+
+@app.get("/api/auth/google/callback")
+def google_callback(state: str = "", code: str = "", error: str = "") -> RedirectResponse:
+    """Where Google sends the browser back to.
+
+    The result is reported in the query string and the destination in the hash
+    (`/?gmail=ok#/welcome`), because anything after `#` never reaches the server —
+    a `#/welcome?gmail=ok` would leave the page unable to tell success from
+    failure without parsing the fragment itself.
+    """
+    import google_auth
+    if error:                      # the user pressed Cancel, or Google refused
+        return RedirectResponse(f"/?gmail=error#/{google_auth.return_target(state)}", 302)
+    try:
+        target = google_auth.finish(state, code)
+    except ValueError:
+        # Not an error page: an unknown state is either a stale bookmark or a
+        # forged callback, and neither deserves a stack trace.
+        raise HTTPException(400, "unknown or expired sign-in attempt — start again from Settings")
+    except Exception as e:
+        print(f"[oauth] token exchange failed: {type(e).__name__}: {e}")
+        return RedirectResponse(f"/?gmail=error#/{google_auth.return_target(state)}", 302)
+    return RedirectResponse(f"/?gmail=ok#/{target}", 302)
 
 
 class KeyReq(BaseModel):
@@ -410,6 +468,81 @@ def test_key() -> dict:
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
     return {"ok": True, "reply": (reply or "").strip()[:80]}
+
+
+# --- AI provider (the "AI provider" pane) -------------------------------------
+# Minimal on purpose: save, list models, test. The "verified" flag that will gate
+# the wizard comes later; for now the pane just reports what the test found.
+
+def _provider_summary() -> dict:
+    """The current provider as the pane shows it. Never includes the key."""
+    url = settings.api_key_status().get("base_url")
+    return {"base_url": url, "preset": providers.preset_for(url),
+            "models": settings.load().llm_models.model_dump()}
+
+
+class ProviderReq(BaseModel):
+    base_url: str
+    key: str = ""
+
+
+@app.put("/api/settings/provider")
+def save_provider(payload: ProviderReq) -> dict:
+    """Save the provider URL and its key, as the pair they are.
+
+    A blank key re-saves the CURRENT key, but only for the same URL. The saved
+    key belongs to that provider, so carrying it over to a different URL would
+    send one provider's key to another.
+    """
+    try:
+        url = settings.normalize_base_url(payload.base_url)
+        key = payload.key.strip()
+        if not key:
+            current = settings.resolve_provider()
+            if current is None or current.base_url != url:
+                raise ValueError("Paste the API key for this provider.")
+            key = current.key
+        # Check the key with the provider BEFORE writing it, so a refused key
+        # never reaches .env. Only a refusal blocks; see llm.check_key.
+        checked = llm.check_key(url, key)
+        settings.set_provider(url, key)
+    except ValueError as e:                  # includes ProviderConfigError
+        raise HTTPException(400, str(e))
+    except llm.KeyRefused as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "key_checked": checked,
+            "key": settings.api_key_status(), "provider": _provider_summary()}
+
+
+class ModelsReq(BaseModel):
+    cheap: str
+    quality: str
+
+
+@app.put("/api/settings/models")
+def save_models(payload: ModelsReq) -> dict:
+    """Which model each tier calls. Blank names are a 400."""
+    try:
+        settings.set_models(payload.cheap, payload.quality)
+    except ValueError as e:                  # pydantic's ValidationError is a ValueError
+        raise HTTPException(400, "Both model names are needed.") from e
+    return {"ok": True, "provider": _provider_summary()}
+
+
+@app.get("/api/settings/provider/models")
+def provider_models() -> dict:
+    """The models the saved key can use, for the pane's dropdowns. A failure is
+    an answer for the pane to show ({ok: false, error}), not a 500."""
+    try:
+        return {"ok": True, "models": llm.list_models()}
+    except (openai.APIError, settings.ProviderConfigError, RuntimeError) as e:
+        return {"ok": False, "error": llm.describe_error(e)}
+
+
+@app.post("/api/settings/provider/test")
+def provider_test() -> dict:
+    """One tiny call through each tier, reported separately."""
+    return llm.test_tiers()
 
 
 @app.put("/api/settings/preferences")
@@ -537,8 +670,8 @@ def start_scan(payload: ScanReq) -> dict:
     if _scan.running:
         raise HTTPException(409, "a scan is already running")
     if not ingest.credentials_ready():
-        raise HTTPException(409, "Gmail authorization needed — run `python -m pipeline` "
-                                 "once in your terminal to sign in, then try again.")
+        raise HTTPException(409, "Gmail is not connected — open Settings → Gmail "
+                                 "and press Connect Gmail, then try again.")
     days = max(1, min(payload.days, 365))
     _scan.start(_run_scan, days)
     return {"started": True, "days": days}
@@ -547,6 +680,46 @@ def start_scan(payload: ScanReq) -> dict:
 @app.get("/api/settings/senders/scan/status")
 def scan_status() -> dict:
     return _scan.state
+
+
+# --- app lifecycle ------------------------------------------------------------
+# The packaged .exe has no console and no window of its own, so "how do I close
+# this?" has to be answered by the browser tab. See lifecycle.py for the design.
+
+def jobs_running() -> bool:
+    """True while any background run is in flight. The launcher passes this to
+    lifecycle.arm() so closing the tab mid-ingest can't kill the run."""
+    return any(job.running for job in (_ingest, _rescore, _scan))
+
+
+@app.websocket("/api/lifecycle/ws")
+async def lifecycle_ws(websocket: WebSocket) -> None:
+    """One connection per open tab. Nothing is ever sent over it in either
+    direction — the connection's existence IS the message. receive_text() is
+    here only because something must await the socket to notice it closing."""
+    import lifecycle
+    await websocket.accept()
+    lifecycle.connect()
+    try:
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        pass
+    finally:
+        # A refresh, a closed tab and a killed browser all land here, so the
+        # count is corrected on every path out, including an unexpected error.
+        lifecycle.disconnect()
+
+
+@app.post("/api/lifecycle/quit")
+def lifecycle_quit() -> dict:
+    """The explicit Quit button. Graceful: uvicorn finishes in-flight requests,
+    so the response to this call is itself delivered before the process ends.
+    Refused while an ingest/rescore/scan runs ("reason": "busy"): those run in
+    daemon threads, which the process exit would kill partway through."""
+    import lifecycle
+    reason = lifecycle.quit_now()
+    return {"stopping": reason == "stopping", "reason": reason}
 
 
 # Serve the frontend LAST so it doesn't shadow the /api routes above. html=True

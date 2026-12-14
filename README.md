@@ -71,12 +71,17 @@ python -m venv job_pipe_env
 # macOS/Linux:  source job_pipe_env/bin/activate
 pip install -r requirements.txt
 
-python run_app.py           # or double-click givemeajob.bat (Windows)
+python run_app.py
 ```
 
-The app starts **without any configuration** and opens on a board with a
-**Finish setup** banner. Everything below is done in the browser, under **Setup**
-in the top nav — nothing needs a file editor or a restart.
+On a fresh install the app opens a **setup wizard** rather than the board: it
+walks through the four things it cannot work without — an API key, Gmail, a
+profile and a fact bank — and only then unlocks the board. Everything is done in
+the browser, under **Settings** in the top nav afterwards; nothing needs a file
+editor or a restart.
+
+> Already had it configured before the wizard existed? You will never see it —
+> an install with all four already in place is marked complete on first boot.
 
 ### 1. API key
 Paste your [DeepSeek key](https://platform.deepseek.com/api_keys) into the
@@ -119,13 +124,35 @@ behaves exactly as it did before.
 The scan needs Gmail authorised first (step 5).
 
 ### 5. Gmail access
+Press **Connect Gmail** in the wizard (or under **Settings → Gmail**). It sends
+you to Google's own sign-in page for **read-only** Gmail access and returns to
+the app, which stores the token in `token.json`. No terminal, and this app never
+sees your password.
+
+Tokens for an app in Google's "Testing" mode expire after about 7 days. When that
+happens the board keeps working and a **Reconnect Gmail** banner appears — you are
+never sent back through setup.
+
+Supplying your own Google client (only needed if you are not using a build that
+bundles one):
 1. In the [Google Cloud Console](https://console.cloud.google.com/): create a
-   project, enable the **Gmail API**, and create an **OAuth client ID** of type
-   **Desktop app**.
-2. Download it as **`credentials.json`** into the project root.
-3. The first run opens a browser to grant **read-only** Gmail access and writes
-   `token.json`. (Tokens for an app in "testing" expire after ~7 days — set the
-   OAuth consent screen to "In production" to stop the weekly re-auth.)
+   project and enable the **Gmail API**.
+2. **OAuth consent screen** → External, publishing status **Testing**. Add the
+   scope `.../auth/gmail.readonly`, and add every person who will use the app
+   (including yourself) under **Test users**. Google blocks anyone not listed.
+3. **Credentials → Create credentials → OAuth client ID → Web application.**
+   Under *Authorised redirect URIs* add exactly:
+   `http://127.0.0.1:8000/api/auth/google/callback`
+   Web application, not Desktop app: a Desktop client's redirect URI is fixed at
+   `http://localhost` and cannot be edited, so it cannot be pointed at this app's
+   callback path. Google exempts `localhost`/`127.0.0.1` from its HTTPS rule, so
+   a plain `http://` loopback URI is accepted here.
+4. Download it as **`credentials.json`** into the project root. It is gitignored,
+   and `jobpipe.spec` bundles it into the .exe.
+
+The old terminal sign-in (`python -m pipeline` with no `token.json`) uses a
+random loopback port and therefore still wants a **Desktop** client. Once
+`token.json` exists — from either route — the CLI works with the web client too.
 
 ## Usage
 
@@ -139,9 +166,11 @@ Ingests your alerts, extracts all postings, and fit-scores any **new** ones
 
 ### Run the web app
 ```bash
-python run_app.py         # or double-click givemeajob.bat (Windows)
+python run_app.py
 ```
-Opens `http://127.0.0.1:8000`. From there you can:
+Opens `http://127.0.0.1:8000`. Ctrl+C stops it, or press **Quit** in the nav.
+(In a dev run the server keeps going when you close the tab. The packaged app
+exits instead — see below.) From there you can:
 - browse the **board / table**, filter, and drag jobs between statuses;
 - open a role, **paste the full JD** (alerts only carry a teaser), then **Tailor**;
 - review the resume **preview** and the **grounding** report, **Approve**, and
@@ -149,8 +178,28 @@ Opens `http://127.0.0.1:8000`. From there you can:
 - **Upload** an existing `.docx`/`.pdf` resume to a role (kept as an "uploaded" version);
 - **Add a role manually**, **quick-delete** a role (× on any card/row), or
   **run ingest** for a chosen window right from the toolbar;
-- open **Setup** to change your key, profile, fact bank, ideal-job preferences,
-  scoring criteria, or email sources — all without restarting.
+- open **Settings** to change your key, Gmail connection, profile, fact bank,
+  ideal-job preferences, scoring criteria, or email sources — all without restarting.
+
+### Build the Windows app (to give to someone else)
+```bash
+pip install -r requirements-dev.txt
+python build_exe.py
+```
+Produces `dist/JobPipeline/JobPipeline.exe` and `JobPipeline-win64.zip`. The
+recipient unzips it and double-clicks — no Python, no terminal, no console
+window. Their data lives in `%APPDATA%\JobPipeline`, so it survives replacing
+the app folder with a newer build.
+
+Two things to know before sending it:
+- Whoever's `credentials.json` is bundled owns the Google project, and **every
+  user's Gmail address must be added as a Test user** on its OAuth consent
+  screen, or Google blocks their sign-in.
+- The .exe is unsigned, so Windows SmartScreen shows "unknown publisher" on
+  first launch (**More info → Run anyway**).
+
+Set `JOBPIPE_DATA_DIR` to override where data is stored; it wins over both the
+packaged and the dev location, which makes a throwaway profile easy to test.
 
 ### Tests
 ```bash
@@ -172,11 +221,15 @@ python -m pytest -q       # offline; LLM calls are mocked
 | `stages/render.py` | `ResumeDraft` → styled one-page `.docx` (deterministic) |
 | `stages/fillcheck.py` | One-page fit: estimate height, tighten/trim to one page |
 | `stages/factbank.py` | Uploaded resume → fact-bank markdown (for your review) |
-| `settings.py` | Runtime config: API key (`.env`) + `data/settings.json` |
+| `settings.py` | Runtime config: API key (`.env`) + `data/settings.json` + the setup gate |
+| `google_auth.py` | Gmail sign-in in the browser (OAuth authorization-code flow) |
+| `paths.py` | Every path, split into code (`APP_DIR`) vs user data (`DATA_DIR`) |
+| `lifecycle.py` | When the windowless app is allowed to stop itself |
 | `pipeline.py` | Orchestrator — one command |
 | `api.py` | FastAPI: JSON API + serves the frontend |
-| `frontend/` | The web UI, incl. the Setup pane (no build step) |
-| `run_app.py` / `givemeajob.bat` | One-click launcher |
+| `frontend/` | The web UI: board, Settings, first-run wizard (no build step) |
+| `run_app.py` | Launcher: single instance, windowless-safe, opens your browser |
+| `jobpipe.spec` / `build_exe.py` | PyInstaller recipe and the build script |
 | `seed.py` | Boot helper: copies the example profile/fact bank in on a fresh install |
 | `data/*.example.md` | Templates for your profile + fact bank |
 
@@ -186,6 +239,10 @@ Nothing personal is tracked by git — not now and not in history. `.gitignore`
 excludes `applications.db` (+ backups), `token.json`, `credentials.json`, `.env`,
 your `data/profile.md` and `data/fact_bank.md`, and `data/resumes/`. A clone
 contains only code and the example templates.
+
+In a packaged build none of that sits next to the app at all: it lives in
+`%APPDATA%\JobPipeline`, which is per-Windows-user and survives replacing the
+app folder.
 
 ## Notes & limits
 

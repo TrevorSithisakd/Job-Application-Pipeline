@@ -16,15 +16,19 @@ BEFORE importing those.
 """
 from __future__ import annotations
 
-from paths import ROOT, PROFILE_FILE, FACT_BANK_FILE
+from paths import APP_DIR, PROFILE_FILE, FACT_BANK_FILE
 
-_DATA = ROOT / "data"
+# The templates are shipped WITH THE CODE (read-only inside a packaged build),
+# while the copies they seed live in the user's writable data directory. Before
+# the two were separated this was one directory, which works right up until the
+# app is frozen and the code lives in a temp folder that is wiped on exit.
+_EXAMPLES = APP_DIR / "data"
 
 
 def ensure_files() -> None:
     for path, example in (
-        (PROFILE_FILE, _DATA / "profile.example.md"),
-        (FACT_BANK_FILE, _DATA / "fact_bank.example.md"),
+        (PROFILE_FILE, _EXAMPLES / "profile.example.md"),
+        (FACT_BANK_FILE, _EXAMPLES / "fact_bank.example.md"),
     ):
         if path.exists() or not example.exists():
             continue
