@@ -134,12 +134,12 @@ def test_disabling_every_source_falls_back_rather_than_matching_nothing():
 
 # --- .env key writer ---------------------------------------------------------
 
-def test_set_api_key_preserves_other_lines(temp_settings, monkeypatch):
+def test_set_api_key_preserves_other_lines(temp_settings, no_llm_env):
     """.env is hand-edited and may hold comments and unrelated variables, so the
     writer rewrites one line rather than regenerating the file."""
-    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     paths.ENV_FILE.write_text(
-        "# my notes\nOTHER_VAR=keep-me\nDEEPSEEK_API_KEY=sk-old\nTRAILING=yes\n",
+        "# my notes\nOTHER_VAR=keep-me\nLLM_API_KEY=sk-old\n"
+        "LLM_BASE_URL=https://api.deepseek.com\nTRAILING=yes\n",
         encoding="utf-8")
 
     settings.set_api_key("sk-new")
@@ -148,22 +148,20 @@ def test_set_api_key_preserves_other_lines(temp_settings, monkeypatch):
     assert "# my notes" in text
     assert "OTHER_VAR=keep-me" in text
     assert "TRAILING=yes" in text
-    assert "DEEPSEEK_API_KEY=sk-new" in text
+    assert "LLM_API_KEY=sk-new" in text
     assert "sk-old" not in text
 
 
-def test_set_api_key_appends_when_absent(temp_settings, monkeypatch):
-    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+def test_set_api_key_appends_when_absent(temp_settings, no_llm_env):
     paths.ENV_FILE.write_text("OTHER=1\n", encoding="utf-8")
     settings.set_api_key("sk-fresh")
     text = paths.ENV_FILE.read_text(encoding="utf-8")
-    assert "OTHER=1" in text and "DEEPSEEK_API_KEY=sk-fresh" in text
+    assert "OTHER=1" in text and "LLM_API_KEY=sk-fresh" in text
 
 
-def test_set_api_key_creates_the_file(temp_settings, monkeypatch):
-    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+def test_set_api_key_creates_the_file(temp_settings, no_llm_env):
     settings.set_api_key("sk-created")
-    assert "DEEPSEEK_API_KEY=sk-created" in paths.ENV_FILE.read_text(encoding="utf-8")
+    assert "LLM_API_KEY=sk-created" in paths.ENV_FILE.read_text(encoding="utf-8")
 
 
 def test_set_api_key_updates_the_live_process(monkeypatch):
@@ -171,9 +169,10 @@ def test_set_api_key_updates_the_live_process(monkeypatch):
     OLD key would keep winning for the life of the process and the Setup pane
     would look broken."""
     import os
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-stale")
+    monkeypatch.setenv("LLM_API_KEY", "sk-stale")
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.deepseek.com")
     settings.set_api_key("sk-live")
-    assert os.environ["DEEPSEEK_API_KEY"] == "sk-live"
+    assert os.environ["LLM_API_KEY"] == "sk-live"
 
 
 def test_set_api_key_rejects_empty():
@@ -190,27 +189,34 @@ def test_env_path_has_exactly_one_binding(temp_settings, monkeypatch):
     quietly read a live key and passed for the wrong reason on a machine that had
     one. Writing through settings must be visible to llm, and only there.
     """
-    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     import llm
 
+    def clear_env():
+        for name in ("LLM_API_KEY", "LLM_BASE_URL", "DEEPSEEK_API_KEY"):
+            monkeypatch.delenv(name, raising=False)
+
+    clear_env()
     assert not hasattr(settings, "ENV_FILE"), \
         "settings must not shadow paths.ENV_FILE with its own binding"
     assert not hasattr(llm, "ENV_FILE"), \
         "llm must not shadow paths.ENV_FILE with its own binding"
 
     settings.set_api_key("sk-written-here")
-    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)   # force a file read
+    clear_env()                                   # force a file read
     assert llm._api_key() == "sk-written-here"
 
     # And with the temp file pointed elsewhere, no key is visible — proving the
     # read really followed the patched path rather than a real .env on disk.
     monkeypatch.setattr(paths, "ENV_FILE", temp_settings / "nonexistent.env")
-    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    clear_env()
     assert llm._api_key() is None
 
 
 def test_api_key_status_never_leaks_the_key(monkeypatch):
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-abcdef1234567890")
+    # Both new-style vars: the conftest tripwire sets LLM_API_KEY, which would
+    # otherwise win over a legacy key and make this assert on the wrong secret.
+    monkeypatch.setenv("LLM_API_KEY", "sk-abcdef1234567890")
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.deepseek.com")
     status = settings.api_key_status()
     assert status["configured"] is True
     assert "abcdef1234567890" not in status["masked"]

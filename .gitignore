@@ -18,6 +18,12 @@ data/resumes/
 debug_out/
 HANDOFF.md
 
+# Windows build output (python build_exe.py) — regenerated, and the zip is large
+build/
+dist/
+*.zip
+logs/
+
 # Python
 __pycache__/
 *.py[cod]

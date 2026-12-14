@@ -47,6 +47,10 @@ const STATUSES = ["interested", "applied", "interviewing", "offer", "rejected"];
 const APP = { view: "board", boardView: "board", jobs: [], stats: {}, job: null, resume: null, rtab: "preview", query: "", tailoring: false, tailorStage: "", ingestDays: 3, ingesting: false, ingestMsg: "",
   // Setup pane. `setup` is the whole /api/settings blob; null until first loaded.
   setup: null, setupTab: localStorage.getItem("setupTab") || "key", setupBusy: "", scan: { running: false, senders: [], msg: "", show: "likely" },
+  // First-run wizard. `wizStep` indexes WIZ below. `setupDone` mirrors the
+  // server's setup_completed latch and is what every route decision consults —
+  // it starts false so a slow /api/setup/status can never flash the board.
+  wizStep: 0, setupDone: false,
   rescoring: false, rescoreMsg: "", sort: { key: "fit", dir: -1 },
   // Score bands, overwritten from the saved rubric once settings load. The board
   // colours jobs by these, so "strong match" means the same thing in the UI as it
@@ -130,6 +134,90 @@ async function openJob(id) {
 }
 async function selectResume(rid) { APP.resume = await api(`/api/resumes/${rid}`); APP.rtab = "preview"; render(); }
 function go(view) { APP.view = view; render(); if (view === "board") loadBoard(); if (view === "setup") loadSetup(); }
+
+// --- app lifecycle ----------------------------------------------------------
+// One WebSocket per tab, held open for the tab's whole life and never written
+// to. Its ONLY job is to exist: the server counts open connections, and when the
+// last one goes it shuts the app down. That is why a packaged .exe with no
+// console window still stops when you close the browser.
+//
+// Why a held-open connection instead of a heartbeat every few seconds: closing
+// the tab, refreshing, quitting the browser or killing it all close the socket
+// immediately — the last two because the operating system closes a dead
+// process's sockets for it. There is no interval to tune and no traffic at all
+// while the app sits idle.
+const LIFE = { ws: null, quitting: false, retry: null };
+
+function openLifeline() {
+  let ws;
+  try { ws = new WebSocket(`ws://${location.host}/api/lifecycle/ws`); }
+  catch (e) { return; }                     // no websocket support: app just won't auto-exit
+  LIFE.ws = ws;
+  ws.onclose = () => { if (!LIFE.quitting) appWentAway(); };
+}
+
+// The reverse case: the tab is still open but the server is gone (the user quit
+// it from another tab, or it crashed). Retrying only ever happens after the
+// connection has already dropped, so this never polls in normal use.
+function appWentAway() {
+  if ($("gone")) return;
+  document.body.insertAdjacentHTML("beforeend", `
+    <div id="gone" role="alert" style="position:fixed;inset:0;background:var(--bg);z-index:100;display:grid;place-items:center;text-align:center;padding:24px">
+      <div>
+        <div class="t-title-2" style="margin-bottom:8px">Job Pipeline Has Stopped</div>
+        <div class="t-callout" style="color:var(--label-2)">Open Job Pipeline again to carry on. This page reconnects by itself.</div>
+      </div>
+    </div>`);
+  LIFE.retry = setInterval(() => {
+    const probe = new WebSocket(`ws://${location.host}/api/lifecycle/ws`);
+    probe.onopen = () => { clearInterval(LIFE.retry); location.reload(); };
+    probe.onerror = () => { };              // still down; the next tick tries again
+  }, 3000);
+}
+
+async function quitApp() {
+  if (!await ask({ title: "Quit Job Pipeline?", message: "The app stops, and any open tab of it stops working.", confirm: "Quit" })) return;
+  LIFE.quitting = true;
+  let r = null;
+  try { r = await api("/api/lifecycle/quit", { method: "POST" }); } catch (e) { }
+  // Only claim the app closed if the server said it is stopping.
+  if (!r || !r.stopping) {
+    LIFE.quitting = false;
+    // "busy" can happen in the exe. Only a dev run (no server registered) gets
+    // "not-running", so only that message may mention a terminal.
+    return toast(r && r.reason === "busy"
+      ? "An ingest, rescore or scan is still running. Quit again when it finishes."
+      : "The app couldn't stop itself. Close its terminal window, or press Ctrl+C in it.", { error: true });
+  }
+  document.body.innerHTML = `<div style="display:grid;place-items:center;height:100vh;text-align:center;padding:24px">
+    <div><div class="t-title-2" style="margin-bottom:8px">Job Pipeline Has Closed</div>
+    <div class="t-callout" style="color:var(--label-2)">You can close this tab.</div></div></div>`;
+}
+
+// --- routing ----------------------------------------------------------------
+// Only the two setup screens get a URL of their own. That is what lets Google's
+// OAuth redirect land the browser back on the right screen: the callback is a
+// full page navigation, so the app is re-created from scratch and has nothing
+// left in memory to tell it where the user was.
+function routeFromHash() {
+  const h = (location.hash || "").replace(/^#/, "");
+  // The gate has to be re-checked on EVERY route decision, not just on the first
+  // paint. Entering the wizard pushes a history entry, so the browser's Back
+  // button changes the hash without reloading the page — and an early version of
+  // this function happily fell through to the board when that happened.
+  if (!APP.setupDone) {
+    APP.view = "welcome";
+    if (h !== "/welcome") location.hash = "#/welcome";   // re-enters here once
+    render();
+    return;
+  }
+  if (h === "/welcome") { APP.view = "welcome"; render(); }
+  else if (h === "/settings") { go("setup"); }
+  else if (APP.view === "welcome") { go("board"); }
+}
+window.addEventListener("hashchange", routeFromHash);
+
+function startWizard() { location.hash = "#/welcome"; APP.view = "welcome"; APP.wizStep = 0; render(); }
 
 // Settings drive the first-run banner and the board's score colours, so they are
 // fetched on boot, not only when the Setup pane is opened.
@@ -234,12 +322,17 @@ function pickUpload(jobId) {
 
 // --- render -----------------------------------------------------------------
 function render() {
-  if (APP.view === "job") $("app").innerHTML = header() + viewJob();
+  // The wizard renders WITHOUT the nav: there is no board to go back to yet, and
+  // a half-configured app behind a nav bar invites exactly the wandering the
+  // gate exists to prevent.
+  if (APP.view === "welcome") { $("app").innerHTML = viewWelcome(); hydrateDocs(); }
+  else if (APP.view === "job") $("app").innerHTML = header() + viewJob();
   else if (APP.view === "add") $("app").innerHTML = header() + viewAdd();
   else if (APP.view === "setup") { $("app").innerHTML = header() + viewSetup(); hydrateDocs(); }
   else $("app").innerHTML = header() + banner() + viewBoard();
   if (APP.view === "board" && APP.boardView === "board") wireDrag();
   if (APP.view === "setup" && APP.setupTab === "rubric") syncWeights();
+  if (APP.view === "welcome" && WIZ[APP.wizStep].k === "rubric") syncWeights();
 }
 
 function header() {
@@ -247,15 +340,18 @@ function header() {
   const tab = (v, label, on) => `<button class="seg-opt${on ? " on" : ""}" ${on ? 'aria-current="page"' : ""} onclick="go('${v}')">${label}</button>`;
   const ctx = APP.view === "job" && APP.job ? APP.job.company : APP.view === "add" ? "Add a Role" : "";
   const pane = (SETUP_TABS.find(t => t[0] === APP.setupTab) || [])[1];
-  document.title = `${ctx || (APP.view === "setup" ? `Setup – ${pane}` : "Board")} – Job Pipeline`;
+  document.title = `${ctx || (APP.view === "setup" ? `Settings – ${pane}` : "Board")} – Job Pipeline`;
   return `<header class="nav">
     <nav class="seg" aria-label="Sections">
       ${tab("board", "Board", APP.view === "board" || APP.view === "job")}
-      ${tab("setup", `Setup${todo ? ` <span class="badge" aria-label="${todo} unfinished">${todo}</span>` : ""}`, APP.view === "setup")}
+      ${tab("setup", `Settings${todo ? ` <span class="badge" aria-label="${todo} unfinished">${todo}</span>` : ""}`, APP.view === "setup")}
     </nav>
     ${ctx ? `<div class="nav-brand" style="min-width:0;overflow:hidden;text-overflow:ellipsis">${esc(ctx)}</div>` : ""}
-    <span class="t-footnote num nav-meta" style="margin-left:auto">${APP.stats.jobs ?? "–"} role${APP.stats.jobs === 1 ? "" : "s"} · api :8000</span>
-    <button class="btn btn-sm" onclick="go('add')" >Add Role…</button>
+    <div style="margin-left:auto;display:flex;align-items:center;gap:10px">
+      <span class="t-footnote num nav-meta">${APP.stats.jobs ?? "–"} role${APP.stats.jobs === 1 ? "" : "s"} · api :8000</span>
+      <button class="btn btn-sm" onclick="go('add')">Add Role…</button>
+      <button class="btn btn-ghost btn-sm" onclick="quitApp()" title="Stop the app">Quit…</button>
+    </div>
   </header>`;
 }
 
@@ -263,9 +359,13 @@ function header() {
 // "you're still on the demo fact bank" need completely different reactions — the
 // second one silently produces plausible resumes for a person who doesn't exist.
 const NEEDS_COPY = {
-  key: ["No API key", "Nothing can score or draft until DeepSeek has a key."],
+  key: ["No AI provider", "Nothing can score or draft until an AI provider and its key are set up."],
   profile: ["Profile is the demo persona", "Fit scores are being judged against someone else's CV."],
   fact_bank: ["Fact bank is the demo persona", "Tailored resumes would be grounded in facts that aren't yours."],
+  // Expected roughly weekly: Google expires refresh tokens for apps still in
+  // Testing after 7 days. It is a banner, never the wizard again — see
+  // settings.setup_status().
+  gmail: ["Gmail is not connected", "Ingest can't read your job alerts until you reconnect."],
   sources: ["No email sources chosen", "Ingest falls back to the built-in job-board list."],
 };
 
@@ -280,7 +380,7 @@ function banner() {
         ${needs.map(k => `<li><strong>${esc(NEEDS_COPY[k][0])}</strong> — ${esc(NEEDS_COPY[k][1])}</li>`).join("")}
       </ul>
     </div>
-    <button class="btn btn-primary btn-sm" onclick="go('setup')">Open Setup</button>
+    <button class="btn btn-primary btn-sm" onclick="go('setup')">Open Settings</button>
   </div></div>`;
 }
 
@@ -644,7 +744,8 @@ function viewAdd() {
 // around on the board.
 
 const SETUP_TABS = [
-  ["key", "API key"],
+  ["key", "AI provider"],
+  ["gmail", "Gmail"],
   ["profile", "Profile & fact bank"],
   ["prefs", "Ideal job"],
   ["rubric", "Fit criteria"],
@@ -659,7 +760,7 @@ function paneHead(title, blurb) {
 }
 
 // Which "needs" flag lights the dot on each tab.
-const TAB_NEEDS = { key: ["key"], profile: ["profile", "fact_bank"], prefs: [], rubric: [], sources: ["sources"] };
+const TAB_NEEDS = { key: ["key"], gmail: ["gmail"], profile: ["profile", "fact_bank"], prefs: [], rubric: [], sources: ["sources"] };
 
 function viewSetup() {
   if (!APP.setup) return `<div style="padding:40px 20px;color:var(--label-2)">Loading settings…</div>`;
@@ -667,58 +768,219 @@ function viewSetup() {
   const nav = `<nav class="sidebar" aria-label="Setup sections">
     ${SETUP_TABS.map(([k, label]) => `<button class="sidebar-item${APP.setupTab === k ? " on" : ""}" ${APP.setupTab === k ? 'aria-current="page"' : ""} onclick="setupTab('${k}')">${esc(label)}${TAB_NEEDS[k].some(n => needs[n]) ? `<span class="dot" aria-label="needs attention"></span>` : ""}</button>`).join("")}
   </nav>`;
-  const panes = { key: paneKey, profile: paneProfile, prefs: panePrefs, rubric: paneRubric, sources: paneSources };
+  const panes = { key: paneKey, gmail: paneGmail, profile: paneProfile, prefs: panePrefs, rubric: paneRubric, sources: paneSources };
   return `<div class="setup">${nav}<div style="min-width:0">${panes[APP.setupTab]()}</div></div>`;
 }
 
-// --- pane: API key ---
+// --- pane: AI provider ---
+// Three steps, top to bottom: (1) pick a provider and save its key, (2) choose a
+// model for each tier, (3) test both. The key and URL are saved as a pair by the
+// server (see settings.resolve_provider). This page only ever SHOWS a masked key.
+//
+// Model fields are plain inputs with a <datalist>: the browser's own searchable
+// suggestion list. Typing "gpt" filters OpenRouter's hundreds of ids, and when a
+// provider can't list its models the same field is just a text box, so search
+// and fallback come from one built-in feature.
+//
+// APP.prov holds what this pane has fetched (model list, test result) so a
+// re-render doesn't throw it away. It resets when you pick another provider.
+const errMsg = (e) => { try { return JSON.parse(e.message).detail || e.message; } catch { return e.message; } };
+
+function provState() {
+  if (!APP.prov) APP.prov = { preset: null, models: [], listErr: "", test: null, busy: "", draft: {} };
+  return APP.prov;
+}
+
 function paneKey() {
-  const k = APP.setup.key;
-  const status = k.configured
-    ? `<span class="tag tag-success">Configured</span> <code>${esc(k.masked)}</code>
-       <span class="t-footnote">from ${k.source === "env-file" ? ".env" : "an environment variable"}</span>`
-    : `<span class="tag tag-warning">Not set</span>`;
-  // When the live key comes from a real environment variable, writing .env will
-  // not change what the app uses (load_dotenv never overrides one). Saying so
-  // beats letting someone save repeatedly and wonder why nothing changes.
-  const envWarning = k.source === "environment"
-    ? `<div class="note note-warning" style="margin-bottom:16px">
-         The key in use comes from an environment variable, which takes priority over <code>.env</code>.
-         Saving here writes <code>.env</code>, but the environment variable will keep winning until it is unset.
+  const st = provState();
+  const cur = APP.setup.provider, k = APP.setup.key, presets = APP.setup.presets;
+  const selId = st.preset || cur.preset || "deepseek";
+  const preset = presets.find(p => p.id === selId);            // undefined for "custom"
+  const isCurrent = selId === cur.preset;                       // is this the saved provider?
+
+  // Auto-load the model list (GET /models costs no tokens) the first time the
+  // pane shows a saved provider. st.listFor records which URL was fetched, so
+  // the re-render that the fetch itself causes doesn't start another fetch.
+  if (isCurrent && k.configured && st.listFor !== cur.base_url) {
+    st.listFor = cur.base_url;
+    setTimeout(provLoadModels);            // after this render, not during it
+  }
+
+  const options = [...presets.map(p => [p.id, p.label]), ["custom", "Custom (any OpenAI-compatible URL)"]]
+    .map(([id, label]) => `<option value="${id}" ${id === selId ? "selected" : ""}>${esc(label)}</option>`).join("");
+
+  const urlField = preset
+    ? `<div class="t-footnote" style="margin-top:6px">Sends requests to <code>${esc(preset.base_url)}</code></div>`
+    : `<div class="field" style="max-width:520px;margin-top:12px"><label for="p_url">Provider URL</label>
+         <input id="p_url" class="input" type="url" placeholder="https://api.example.com/v1" value="${esc(isCurrent ? cur.base_url : "")}">
+       </div>`;
+  const untested = preset && !preset.verified
+    ? `<div class="t-footnote" style="margin-top:6px">Not tested with this app yet. It should work; the test below will tell you.</div>` : "";
+
+  const keyStatus = isCurrent && k.configured
+    ? `<span class="tag tag-success">Saved</span> <code>${esc(k.masked)}</code>
+       <span class="t-footnote">Leave the box empty to keep it.</span>`
+    : `<span class="tag tag-warning">No key yet</span>`;
+  // A complete pair set as real environment variables wins over .env, so saving
+  // here would appear to do nothing. Saying so beats repeated silent saves.
+  const envWarning = isCurrent && k.source === "environment"
+    ? `<div class="note note-warning" style="margin-top:10px">
+         This key comes from an environment variable, which takes priority over <code>.env</code>. Saving here won't change it until that variable is removed.
        </div>` : "";
-  return paneHead("DeepSeek API Key",
-    `Every stage calls one provider. The key is written to <code>.env</code> in the project root, which is gitignored, so it never enters the repo. A real environment variable still takes priority.`)
-    + `<div class="card" style="padding:20px 24px">
-    <div style="margin-bottom:16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">${status}</div>
-    ${envWarning}
-    <div class="field" style="max-width:520px"><label for="s_key">API key</label>
-      <input id="s_key" class="input" type="password" placeholder="sk-…" autocomplete="off">
+  const configError = k.error ? `<div class="note note-warning" style="margin-top:10px">${esc(k.error)}</div>` : "";
+
+  // Model fields: saved names if this is the saved provider, else the preset's defaults.
+  // A name typed but not yet saved (st.draft) wins, so a re-render doesn't wipe it.
+  const base = isCurrent ? cur.models : { cheap: (preset && preset.cheap) || "", quality: (preset && preset.quality) || "" };
+  const m = { cheap: st.draft.p_cheap || base.cheap, quality: st.draft.p_quality || base.quality };
+  const listed = st.models.length;
+  const notListed = (v) => listed && v && !st.models.includes(v)
+    ? `<div class="field-error">Not in this provider's list. Check the spelling.</div>` : "";
+  const listNote = st.listErr
+      ? `<span style="color:var(--red)">${esc(st.listErr)}</span> You can still type a model name. <a href="#" onclick="provState().listFor=null;render();return false">Try Again</a>`
+    : listed ? `${listed} models available. Click a box to see them all, or type to search.`
+    : isCurrent && k.configured ? "Loading this provider's model list…"
+    : "Save a key first, then the model list loads.";
+
+  const tierLine = (label, r) => !r ? "" : `<div class="t-subhead" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+      <span class="tag ${r.ok ? "tag-success" : "tag-danger"}">${r.ok ? "Answered" : "Failed"}</span>
+      <strong>${label}</strong> <code>${esc(r.model)}</code>${r.ok ? "" : `<span style="color:var(--red)">${esc(r.error)}</span>`}</div>`;
+  const testOut = st.test ? `<div style="margin-top:12px;display:grid;gap:8px" role="status">
+      ${tierLine("Fast model", st.test.tiers.cheap)}${tierLine("Writing model", st.test.tiers.quality)}</div>` : "";
+
+  return paneHead("AI Provider",
+    `Every stage (scoring, drafting, grounding) is a call to one AI provider. Pick yours, paste its API key, and choose two models: a fast one for high-volume work and a stronger one for writing resumes. The key is saved on this computer only.`)
+    + `<div class="section-header" style="margin:0 4px 6px">1 · Provider</div>
+    <div class="card" style="padding:20px 24px">
+      <div class="field" style="max-width:520px"><label for="p_preset">Provider</label>
+        <select id="p_preset" class="input" onchange="provPick(this.value)">${options}</select>
+      </div>
+      ${urlField}${untested}
+      <div style="margin:16px 0 8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">${keyStatus}</div>
+      ${envWarning}${configError}
+      <div class="field" style="max-width:520px;margin-top:8px"><label for="p_key">API key</label>
+        <input id="p_key" class="input" type="password" placeholder="Paste your key" autocomplete="off">
+      </div>
+      ${preset ? `<div class="t-footnote" style="margin-top:6px">Get one at <a href="${esc(preset.key_url)}" target="_blank" rel="noopener">${esc(preset.key_url.replace(/^https:\/\//, ""))}</a></div>` : ""}
+      <div style="margin-top:14px"><button class="btn btn-primary" onclick="provSave()" ${st.busy ? "disabled" : ""}>${st.busy === "save" ? "Saving…" : "Save Provider"}</button></div>
     </div>
-    <div class="t-footnote" style="margin-top:6px">Get one at <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">platform.deepseek.com/api_keys</a></div>
-    <hr class="hr">
-    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-      <button class="btn btn-primary" onclick="saveKey()">Save Key</button>
-      <button class="btn btn-secondary" onclick="testKey()" ${k.configured ? "" : "disabled"}>Test Key</button>
-      <span id="keyresult" class="t-subhead" role="status" style="color:var(--label-2)"></span>
-    </div></div>`;
+    <div class="section-header" style="margin:24px 4px 6px">2 · Models</div>
+    <div class="card" style="padding:20px 24px">
+      <div class="form-grid">
+        <div class="field"><label for="p_cheap">Fast model (parsing, scoring)</label>
+          <input id="p_cheap" class="input" list="p_models" value="${esc(m.cheap)}" autocomplete="off" onfocus="modelFocus(this)" onblur="modelBlur(this)">${notListed(m.cheap)}</div>
+        <div class="field"><label for="p_quality">Writing model (resume drafts)</label>
+          <input id="p_quality" class="input" list="p_models" value="${esc(m.quality)}" autocomplete="off" onfocus="modelFocus(this)" onblur="modelBlur(this)">${notListed(m.quality)}</div>
+      </div>
+      <datalist id="p_models">${st.models.map(id => `<option value="${esc(id)}">`).join("")}</datalist>
+      <div class="t-footnote" style="margin-top:8px">${listNote}</div>
+    </div>
+    <div class="section-header" style="margin:24px 4px 6px">3 · Test</div>
+    <div class="card" style="padding:20px 24px">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <button class="btn btn-secondary" onclick="provTest()" ${!isCurrent || st.busy ? "disabled" : ""}>${st.busy === "test" ? "Testing Both Models…" : "Save Models and Test"}</button>
+        <span class="t-footnote">Sends one tiny message to each model.</span>
+      </div>
+      ${testOut}
+    </div>`;
 }
 
-async function saveKey() {
-  const key = val("s_key");
-  if (!key) return toast("Paste a key first.");
-  try {
-    await api("/api/settings/key", jsonReq("POST", { key }));
-    await loadSetup(false); toast("Key saved."); render();
-  } catch (e) { toast("Could not save key."); }
+function provPick(id) {
+  APP.prov = { preset: id, models: [], listErr: "", test: null, busy: "", draft: {} };
+  render();
 }
 
-async function testKey() {
-  const el = $("keyresult"); el.textContent = "testing…";
+// Clear on click. A <datalist> only suggests entries matching what's already in
+// the box, so a box holding "deepseek-v4-pro" offers just that one name. On
+// focus, the name moves to the grey placeholder and the box empties, so the
+// whole list shows. On blur, an untouched box gets its name back.
+function modelFocus(el) {
+  el.dataset.prev = el.value;
+  el.placeholder = el.value;
+  el.value = "";
+}
+function modelBlur(el) {
+  if (!el.value.trim()) el.value = el.dataset.prev || "";
+  el.placeholder = "";
+  provState().draft[el.id] = el.value;
+}
+
+async function provSave() {
+  const st = provState();
+  const cur = APP.setup.provider;
+  const selId = st.preset || cur.preset || "deepseek";
+  const preset = APP.setup.presets.find(p => p.id === selId);
+  const base_url = preset ? preset.base_url : val("p_url");
+  if (!base_url) return toast("Enter the provider's URL.");
+  const key = val("p_key");       // read BEFORE re-rendering, which clears the box
+  st.busy = "save"; render();
   try {
-    const r = await api("/api/settings/key/test", { method: "POST" });
-    el.textContent = r.ok ? `✓ key works — model replied "${r.reply}"` : `✗ ${r.error}`;
-    el.style.color = r.ok ? "var(--green)" : "var(--red)";
-  } catch (e) { el.textContent = "✗ request failed"; }
+    const saved = await api("/api/settings/provider", jsonReq("PUT", { base_url, key }));
+    // A preset with known defaults (DeepSeek) gets them saved straight away, so
+    // the test works without typing model names. Others pick from the live list.
+    if (preset && preset.cheap && preset.id !== cur.preset)
+      await api("/api/settings/models", jsonReq("PUT", { cheap: preset.cheap, quality: preset.quality }));
+    await loadSetup(false);
+    st.preset = APP.setup.provider.preset; st.test = null; st.busy = "";
+    // Forget the old list: a new key may see different models. The render
+    // below triggers the auto-load in paneKey.
+    st.models = []; st.listErr = ""; st.listFor = null;
+    render();
+    toast(saved.key_checked ? "Provider saved. The key works."
+      : "Provider saved. This provider couldn't check the key, so the test below will.");
+  } catch (e) { st.busy = ""; render(); toast(errMsg(e)); }
+}
+
+async function provLoadModels() {
+  const st = provState();
+  try {
+    const r = await api("/api/settings/provider/models");
+    st.models = r.ok ? r.models : [];
+    st.listErr = r.ok ? "" : r.error;
+  } catch (e) { st.models = []; st.listErr = errMsg(e); }
+  render();
+}
+
+async function provTest() {
+  const st = provState();
+  const cheap = val("p_cheap"), quality = val("p_quality");     // read before re-render
+  if (!cheap || !quality) return toast("Choose both models first.");
+  st.busy = "test"; st.test = null; render();
+  try {
+    await api("/api/settings/models", jsonReq("PUT", { cheap, quality }));
+    st.test = await api("/api/settings/provider/test", { method: "POST" });
+    await loadSetup(false);
+  } catch (e) { toast(errMsg(e)); }
+  st.busy = ""; render();
+}
+
+
+// --- pane: Gmail ---
+function paneGmail() {
+  const ready = APP.setup.gmail_ready;
+  return paneHead("Connect Gmail",
+    `Ingest reads job-alert emails straight from your inbox, using Google's read-only scope, so this app can never send, delete or change mail. It never sees your password: you sign in on Google's own page, and Google hands back a token that is stored on this computer only.`)
+    + `<div class="card" style="padding:20px 24px">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px">
+        ${ready ? `<span class="tag tag-success">Connected</span>` : `<span class="tag tag-warning">Not connected</span>`}
+        <span class="t-subhead" style="color:var(--label-2)">${ready ? "Ingest and inbox scanning are available." : "Ingest can't run until this is connected."}</span>
+      </div>
+      <button class="btn ${ready ? "btn-secondary" : "btn-primary"}" onclick="connectGmail()">${ready ? "Reconnect Gmail…" : "Connect Gmail…"}</button>
+      <div class="note" style="margin-top:16px;max-width:75ch">
+        <strong>Expect to do this again about once a week.</strong> While this app is in Google's
+        "Testing" mode, Google expires its access after 7 days. When that happens the board keeps
+        working and a banner appears. You are never sent back through setup.
+        ${ready ? "" : `<br><br>If Google says <em>"Access blocked: app has not completed verification"</em>, the Gmail address you are signing in with hasn't been added as a test user yet.`}
+      </div>
+    </div>`;
+}
+
+// A full page navigation, NOT fetch(). Google's consent screen is a real page
+// the user has to see and interact with; a fetch would be blocked by CORS and
+// there would be nothing to show anyway.
+function connectGmail() {
+  const back = APP.view === "welcome" ? "welcome" : "settings";
+  window.location.href = `/api/auth/google/start?return_to=${back}`;
 }
 
 // --- pane: profile + fact bank ---
@@ -764,8 +1026,10 @@ async function loadDoc(which) {
 // the upload flow, and these loads are async — without the guard a fetch started
 // before a re-render would land afterwards and overwrite whatever you had just
 // typed or just extracted.
+// The "is this pane showing?" guard is the element itself: the textareas only
+// exist while paneProfile is on screen, and it is now reachable from two places
+// (Settings and the wizard), so checking the view name would have to list both.
 function hydrateDocs() {
-  if (APP.view !== "setup" || APP.setupTab !== "profile") return;
   ["profile", "factbank"].forEach(which => {
     const el = $(DOC_FIELD[which]);
     if (el && !el.value) loadDoc(which).catch(() => {});
@@ -1032,8 +1296,9 @@ function paneSources() {
         <button class="btn btn-secondary btn-sm" style="margin-left:auto" onclick="runScan()" ${APP.scan.running ? "disabled" : ""}>${APP.scan.running ? "Scanning…" : "Scan Inbox"}</button>
       </div>
       <div id="scanline" class="t-footnote" role="status" style="margin-top:8px">${APP.scan.running ? esc(APP.scan.msg) : "Reads only sender and subject headers, never message bodies. A wide window takes a while."}</div>`
-    : `<div class="note note-warning">
-         Gmail is not authorised yet. Run <code>python -m pipeline</code> once in your terminal to sign in — a browser fetch cannot complete Google's consent flow — then come back and scan.
+    : `<div class="note note-warning" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+         <span>Gmail isn't connected, so there's no inbox to scan yet.</span>
+         <button class="btn btn-secondary btn-sm" style="margin-left:auto" onclick="connectGmail()">Connect Gmail…</button>
        </div>`}
     ${scanRows}
     </div>
@@ -1119,16 +1384,169 @@ async function runScan() {
   });
 }
 
-// Boot: settings first, so the banner and the board's score bands are correct on
-// the first paint rather than flickering in a moment later.
-loadSetup(false).catch(() => {}).finally(loadBoard);
+// --- first-run wizard -------------------------------------------------------
+// Every step REUSES the Settings pane for the same thing. One implementation,
+// two framings: a linear walkthrough on first run, a tabbed reference after. If
+// the wizard had its own forms, every future settings change would have to be
+// made twice and would drift the moment one was forgotten.
+//
+// Step order is not cosmetic. The key comes before the profile step because
+// "upload a resume to build your fact bank" is an LLM call; Gmail comes before
+// email sources because scanning the inbox needs a connection.
+const WIZ = [
+  { k: "intro",   label: "Welcome",  pane: paneIntro },
+  { k: "key",     label: "AI provider", pane: paneKey },
+  { k: "gmail",   label: "Gmail",    pane: paneGmail },
+  { k: "profile", label: "You",      pane: paneProfile },
+  { k: "prefs",   label: "Ideal job", pane: panePrefs, optional: true },
+  { k: "rubric",  label: "Criteria", pane: paneRubric, optional: true },
+  { k: "sources", label: "Sources",  pane: paneSources, optional: true },
+  { k: "done",    label: "Finish",   pane: paneDone },
+];
+
+// Which /api/settings "needs" flags block each step. The same flags the server
+// re-checks in POST /api/setup/complete, so Next and Finish can never disagree
+// with the gate.
+const WIZ_BLOCKS = { key: ["key"], gmail: ["gmail"], profile: ["profile", "fact_bank"] };
+
+function wizBlocked(k) {
+  const needs = (APP.setup && APP.setup.needs) || {};
+  return (WIZ_BLOCKS[k] || []).filter(n => needs[n]);
+}
+
+// Where to drop someone who is mid-setup — used after the Google round-trip,
+// which reloads the whole page and wipes APP.
+function firstUnfinishedStep() {
+  const i = WIZ.findIndex(s => wizBlocked(s.k).length);
+  return i === -1 ? WIZ.length - 1 : i;
+}
+
+function wizGo(i) { APP.wizStep = Math.max(0, Math.min(i, WIZ.length - 1)); window.scrollTo(0, 0); render(); }
+
+function viewWelcome() {
+  document.title = "Set Up – Job Pipeline";
+  if (!APP.setup) return `<div class="t-subhead" style="padding:60px 24px;color:var(--label-2)" role="status">Starting up…</div>`;
+  const step = WIZ[APP.wizStep];
+  const blocked = wizBlocked(step.k);
+  const last = APP.wizStep === WIZ.length - 1;
+
+  const stepper = `<ol class="stepper" aria-label="Setup steps">${WIZ.map((s, i) => {
+    const done = i < APP.wizStep, here = i === APP.wizStep;
+    return `<li class="${here ? "here" : done ? "done" : ""}" ${here ? 'aria-current="step"' : ""}>
+      <span class="stepper-dot" aria-hidden="true">${done ? "✓" : i + 1}</span><span>${esc(s.label)}</span></li>`;
+  }).join("")}</ol>`;
+
+  const blockedNote = blocked.length
+    ? `<span class="t-footnote" role="status">To continue: ${blocked.map(b => esc(NEEDS_COPY[b][0])).join(" · ")}</span>` : "";
+
+  return `<div style="max-width:960px;margin:0 auto;padding:32px 20px 90px">
+    <div class="section-header" style="margin:0 4px">Job Pipeline · Setup</div>
+    ${stepper}
+    <div>${step.pane()}</div>
+    <div style="display:flex;align-items:center;gap:12px;margin-top:22px;flex-wrap:wrap">
+      <button class="btn btn-secondary" onclick="wizGo(${APP.wizStep - 1})" ${APP.wizStep === 0 ? "disabled" : ""}>Back</button>
+      ${blockedNote}
+      ${step.optional ? `<button class="btn btn-ghost" style="margin-left:auto" onclick="wizGo(${APP.wizStep + 1})">Skip for Now</button>` : `<span style="margin-left:auto"></span>`}
+      ${last
+        ? `<button class="btn btn-primary" onclick="finishSetup()">Open My Board</button>`
+        : `<button class="btn btn-primary" onclick="wizGo(${APP.wizStep + 1})" ${blocked.length ? "disabled" : ""}>Next</button>`}
+    </div>
+  </div>`;
+}
+
+function paneIntro() {
+  const rows = [
+    ["An AI provider", "DeepSeek, OpenAI, Gemini, OpenRouter or any compatible service, plus its API key. Every stage is a call to it."],
+    ["Gmail access", "Read-only, so job alerts can be ingested from your inbox."],
+    ["A profile", "What fit scoring judges a role against."],
+    ["A fact bank", "The only source a tailored resume may draw on."],
+  ];
+  return `<h1 class="t-title-1" style="margin:0 0 6px">Four Things, Then It's Yours</h1>
+    <div class="t-callout" style="color:var(--label-2);max-width:72ch;line-height:1.45;margin-bottom:20px">
+      This app reads job alerts from your inbox, scores each role against you, and drafts a resume
+      grounded in facts you have checked. It runs on your own computer. The only thing that
+      leaves it is the text sent to your AI provider.
+    </div>
+    <div class="group">${rows.map(([t, d]) => `<div class="row" style="align-items:baseline;flex-wrap:wrap">
+      <strong class="t-callout" style="flex:0 0 180px">${esc(t)}</strong>
+      <span class="t-subhead" style="flex:1 1 300px;color:var(--label-2)">${esc(d)}</span></div>`).join("")}</div>
+    <div class="t-footnote" style="margin:12px 4px 0">
+      The three steps after those are optional and have working defaults. You can change any of it later in Settings.
+    </div>`;
+}
+
+function paneDone() {
+  const needs = APP.setup.needs;
+  const left = Object.keys(NEEDS_COPY).filter(k => needs[k] && k !== "sources");
+  return `<h1 class="t-title-1" style="margin:0 0 6px">${left.length ? "Almost There" : "You're Set Up"}</h1>
+    <div class="t-callout" style="color:var(--label-2);max-width:72ch;line-height:1.45">
+      ${left.length
+        ? `Still missing: <strong>${left.map(k => esc(NEEDS_COPY[k][0])).join(", ")}</strong>. Go back and finish those. The board stays locked until they're done.`
+        : `Everything required is in place. Your board opens next. Press <strong>Run Pipeline</strong> there to pull your first batch of job alerts, or add a role by hand.`}
+    </div>`;
+}
+
+async function finishSetup() {
+  try {
+    await api("/api/setup/complete", { method: "POST" });
+  } catch (e) {
+    await loadSetup(false);                 // re-read: something changed underneath
+    wizGo(firstUnfinishedStep());
+    return toast("Not finished yet — that step still needs something.", { error: true });
+  }
+  APP.setupDone = true;                     // unlocks routeFromHash's gate
+  history.replaceState(null, "", "/");      // drop #/welcome so a refresh lands on the board
+  await loadSetup(false);
+  await loadBoard();
+  toast("Setup complete.");
+}
+
+// --- boot -------------------------------------------------------------------
+// Settings first, so the banner and the board's score bands are right on the
+// first paint rather than flickering in a moment later. Then the gate decides
+// which screen this is: wizard or board.
+(async function boot() {
+  // The OAuth callback returns to /?gmail=ok#/welcome. Read the result, then
+  // strip it from the URL so a refresh doesn't re-announce a week-old sign-in.
+  const gmail = new URLSearchParams(location.search).get("gmail");
+  if (gmail) history.replaceState(null, "", location.pathname + location.hash);
+
+  try { await loadSetup(false); } catch (e) { /* the wizard's own step will show it */ }
+
+  // Hold the tab's lifecycle connection open for as long as the page lives. This
+  // is what lets a packaged, windowless app notice its last tab closing and shut
+  // itself down — without it the .exe runs forever in Task Manager.
+  openLifeline();
+
+  let status = null;
+  try { status = await api("/api/setup/status"); } catch (e) { }
+
+  // A status call that FAILED leaves this false, so a server we cannot reach
+  // keeps the gate shut rather than opening the board on an unknown state.
+  APP.setupDone = !!(status && status.completed);
+
+  if (!APP.setupDone) {
+    APP.view = "welcome";
+    APP.wizStep = gmail ? firstUnfinishedStep() : 0;
+    if (location.hash !== "#/welcome") location.hash = "#/welcome";
+    render();
+  } else if (location.hash === "#/settings") {
+    if (gmail) APP.setupTab = "gmail";
+    go("setup");
+  } else {
+    await loadBoard();
+  }
+
+  if (gmail === "ok") toast("Gmail connected.");
+  if (gmail === "error") toast("Gmail sign-in didn't complete. Try again.", { error: true });
+})();
 
 // Keyboard: "/" finds on the board, Esc goes back from a role or the add form,
 // Cmd/Ctrl+, opens Setup (keyboards.md: the standard settings shortcut).
 document.addEventListener("keydown", e => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
   if ($("dlg").open) return;
-  if ((e.metaKey || e.ctrlKey) && e.key === ",") { e.preventDefault(); go("setup"); return; }
+  if ((e.metaKey || e.ctrlKey) && e.key === "," && APP.setupDone) { e.preventDefault(); go("setup"); return; }
   if (e.key === "/" && !typing && APP.view === "board") {
     const f = document.querySelector(".input-search"); if (f) { e.preventDefault(); f.focus(); }
   } else if (e.key === "Escape" && !typing && (APP.view === "job" || APP.view === "add")) { go("board"); }

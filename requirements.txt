@@ -9,6 +9,10 @@ pypdf                # stages/factbank.py reads an uploaded .pdf resume
 # Web app
 fastapi
 uvicorn
+websockets          # uvicorn speaks HTTP only on its own; this adds the WebSocket
+                    # protocol the app uses to notice its last tab closing
+                    # (lifecycle.py). Already present in the venv as a transitive
+                    # dependency, but undeclared — a fresh install would miss it.
 
 # Gmail ingest
 google-api-python-client

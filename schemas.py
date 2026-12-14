@@ -246,9 +246,35 @@ class EmailSource(BaseModel):
         return v.lstrip("@")
 
 
+class LLMModels(BaseModel):
+    """Which model each tier calls. `cheap` does the high-volume parsing and
+    scoring; `quality` writes the resume prose.
+
+    Kept in settings.json, NOT next to the key in .env, on purpose: if this file
+    is ever reset to defaults, the worst outcome is a "model not found" error.
+    The URL is the opposite case. A key sent to the wrong URL leaks the key, so
+    the URL lives beside the key instead (see settings.resolve_provider).
+
+    The defaults are DeepSeek's names, so every install made before providers
+    became configurable keeps calling exactly what it called before.
+    """
+    cheap: str = "deepseek-flash"
+    quality: str = "deepseek-v4-pro"
+
+    @field_validator("cheap", "quality")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("model name cannot be blank")
+        return v
+
+
 class AppSettings(BaseModel):
     """The whole settings document, persisted as data/settings.json. The API key
-    is deliberately NOT here — it lives in .env (see settings.py)."""
+    and the URL it is sent to are deliberately NOT here: they live together in
+    .env (see settings.py)."""
+    llm_models: LLMModels = Field(default_factory=LLMModels)
     preferences: JobPreferences = Field(default_factory=JobPreferences)
     rubric: ScoringRubric = Field(default_factory=ScoringRubric)
     email_sources: list[EmailSource] = []

@@ -324,3 +324,12 @@ a.tag:hover { text-decoration: none; filter: brightness(0.96); }
 .th-sort:focus-visible { outline: 3px solid var(--focus-ring); }
 .field-error { color: var(--red); font-size: 0.8125rem; margin-top: 6px; }
 .input[aria-invalid="true"] { border-color: var(--red); }
+
+/* ---- setup stepper (first-run wizard): where you are, what's done, what's left ---- */
+.stepper { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 14px 4px 24px; padding: 0; }
+.stepper li { display: flex; align-items: center; gap: 8px; color: var(--label-2); font-size: 0.8125rem; }
+.stepper li.here { color: var(--label); font-weight: 600; }
+.stepper-dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  font: 600 0.6875rem/1 var(--font-rounded); background: var(--fill); color: var(--label-2); }
+.stepper li.done .stepper-dot { background: var(--tint-soft); color: var(--tint-text); }
+.stepper li.here .stepper-dot { background: var(--tint); color: var(--on-tint); }
