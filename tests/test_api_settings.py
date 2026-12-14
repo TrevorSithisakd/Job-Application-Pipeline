@@ -450,3 +450,11 @@ def test_losing_gmail_after_setup_does_not_reopen_the_gate(client, gmail):
     gmail["ready"] = False                     # the weekly token expiry
     body = client.get("/api/setup/status").json()
     assert body["completed"] is True
+
+
+def test_frontend_is_revalidated_on_every_load(client):
+    # A stale cached styles.css made the 2026-12 UI migration look unapplied.
+    for path in ("/", "/styles.css"):
+        r = client.get(path)
+        assert r.status_code == 200
+        assert r.headers["cache-control"] == "no-cache"

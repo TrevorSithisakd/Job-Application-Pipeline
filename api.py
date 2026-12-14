@@ -725,4 +725,20 @@ def lifecycle_quit() -> dict:
 # Serve the frontend LAST so it doesn't shadow the /api routes above. html=True
 # makes "/" serve index.html.
 from fastapi.staticfiles import StaticFiles   # noqa: E402  (after routes on purpose)
-app.mount("/", StaticFiles(directory=ROOT / "frontend", html=True), name="frontend")
+
+
+class _FreshStatic(StaticFiles):
+    """Static files the browser must revalidate on every load.
+
+    Without a Cache-Control header browsers cache heuristically and can keep an
+    old styles.css for days after a `git pull`, so a UI change looks like it never
+    landed. "no-cache" still lets the ETag answer 304, so a reload stays cheap.
+    """
+
+    async def get_response(self, path, scope):
+        resp = await super().get_response(path, scope)
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+
+app.mount("/", _FreshStatic(directory=ROOT / "frontend", html=True), name="frontend")
