@@ -6,21 +6,34 @@
 <title>Job Pipeline</title>
 <link rel="stylesheet" href="/styles.css">
 <style>
-  @keyframes pulse { 0%,100% { opacity: 1 } 50% { opacity: .35 } }
-  .jobcard { background: var(--color-surface); padding: 12px 16px 14px; cursor: pointer; position: relative; }
-  .jobcard:hover { box-shadow: var(--shadow-md); }
-  .qdel { border: none; background: transparent; color: var(--color-neutral-500); cursor: pointer; font-size: 13px; line-height: 1; padding: 2px 6px; opacity: 0; transition: opacity .1s; }
-  .jobcard:hover .qdel, .table tbody tr:hover .qdel { opacity: 1; }
-  .qdel:hover { color: var(--color-accent); }
-  .col-drop { transition: background .12s; }
-  .col-drop.over { background: color-mix(in srgb, var(--color-accent) 8%, transparent); }
-  .toast { position: fixed; bottom: 20px; right: 20px; background: var(--color-text); color: var(--color-bg); padding: 12px 18px; font-size: 13px; box-shadow: var(--shadow-lg); z-index: 50; opacity: 0; transition: opacity .2s; pointer-events: none; }
-  .toast.show { opacity: 1; }
+  /* Page layout only — tokens and components live in styles.css. */
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+  .stats > div + div { box-shadow: inset 0.5px 0 0 var(--separator); }
+  .kanban { display: grid; grid-template-columns: repeat(5, minmax(220px, 1fr)); gap: 12px; align-items: start; overflow-x: auto; padding-bottom: 4px; }
+  .col-drop { padding: 10px 8px 12px; min-height: 60vh; transition: background-color .12s, box-shadow .12s; }
+  .col-drop.over { background: var(--tint-soft); box-shadow: inset 0 0 0 2px var(--tint); }
+  .jobcard { padding: 12px 12px 10px 14px; cursor: pointer; transition: box-shadow .15s; }
+  .jobcard:hover { box-shadow: var(--shadow-raised); }
+  .qdel { opacity: 0; transition: opacity .1s; }
+  .jobcard:hover .qdel, .jobcard:focus-within .qdel, .table tbody tr:hover .qdel, .table tbody tr:focus-within .qdel, .qdel:focus-visible { opacity: 1; }
+  @media (hover: none) { .qdel { opacity: 1; } }
+  .split { display: grid; grid-template-columns: minmax(0, 44fr) minmax(0, 56fr); gap: 16px; align-items: start; }
+  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 24px; }
+  .form-grid .span-2 { grid-column: span 2; }
+  .setup { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 32px; max-width: 1180px; margin: 0 auto; padding: 24px 20px 90px; }
+  .setup .sidebar { position: sticky; top: 72px; align-self: start; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  @media (max-width: 860px) {
+    .split, .setup { grid-template-columns: 1fr; }
+    .setup .sidebar { position: static; flex-direction: row; overflow-x: auto; }
+    .form-grid { grid-template-columns: 1fr; }
+    .form-grid .span-2 { grid-column: auto; }
+  }
 </style>
 </head>
 <body>
 <div id="app"></div>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
 const STATUSES = ["interested", "applied", "interviewing", "offer", "rejected"];
@@ -42,8 +55,21 @@ const listVal = (id) => val(id).split(",").map(s => s.trim()).filter(Boolean);
 const esc = (s) => (s ?? "").toString().replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const api = async (path, opts) => { const r = await fetch(path, opts); if (!r.ok) throw new Error(await r.text()); return r.status === 204 ? null : r.json(); };
 const jsonReq = (method, body) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-const scoreColor = (f) => f == null ? "var(--color-neutral-500)" : f >= APP.bands.strong ? "var(--color-accent)" : f >= APP.bands.possible ? "var(--color-neutral-900)" : "var(--color-neutral-600)";
 const scoreLabel = (f) => f == null ? "–" : f;
+const cap = (t) => t ? t[0].toUpperCase() + t.slice(1) : t;
+// Bands come from the saved rubric (APP.bands), so the ring means the same thing
+// on screen as "strong match" does in the scoring prompt.
+const fitBand = (f) => f == null ? "fit-low" : f >= APP.bands.strong ? "fit-strong" : f >= APP.bands.possible ? "fit-possible" : "fit-low";
+// The fit ring: the design system's signature element. The number is always
+// printed inside it, so the band colour is never the only carrier of meaning.
+function fitRing(f, size = 36, stroke = 3.5) {
+  const pct = f == null ? 0 : Math.max(0, Math.min(100, Number(f)));
+  const r = 18 - stroke / 2, c = 2 * Math.PI * r;
+  const arc = pct ? `<circle class="value" cx="18" cy="18" r="${r}" fill="none" stroke-width="${stroke}" stroke-linecap="round" stroke-dasharray="${(pct / 100 * c).toFixed(2)} ${c.toFixed(2)}"/>` : "";
+  return `<span class="fit ${fitBand(f)}" style="width:${size}px;height:${size}px" role="img" aria-label="Fit score ${f == null ? "not scored" : f + " of 100"}">
+    <svg viewBox="0 0 36 36" aria-hidden="true"><circle class="track" cx="18" cy="18" r="${r}" fill="none" stroke-width="${stroke}"/>${arc}</svg>
+    <b aria-hidden="true" style="font-size:${Math.round(size * 0.36)}px">${scoreLabel(f)}</b></span>`;
+}
 
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); setTimeout(() => t.classList.remove("show"), 2800); }
 
@@ -170,18 +196,16 @@ function render() {
 
 function header() {
   const todo = setupIncomplete().length;
-  return `<div class="nav" style="position:sticky;top:0;z-index:20;background:var(--color-bg)">
-    <div class="nav-brand">JOB&nbsp;PIPELINE</div>
-    <div style="display:flex;gap:14px;margin-right:auto">
-      <button class="btn btn-ghost" style="text-transform:uppercase;font-size:13px;letter-spacing:.06em" onclick="go('board')">Board</button>
-      <button class="btn btn-ghost" style="text-transform:uppercase;font-size:13px;letter-spacing:.06em" onclick="go('add')">Add role</button>
-      <button class="btn btn-ghost" style="text-transform:uppercase;font-size:13px;letter-spacing:.06em" onclick="go('setup')">Setup${todo ? ` <span class="tag tag-accent" style="margin-left:6px">${todo}</span>` : ""}</button>
-    </div>
-    <div style="display:flex;align-items:center;gap:8px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--color-neutral-700)">
-      <span style="width:7px;height:7px;background:var(--color-accent);display:block"></span>
-      <span>api :8000 · ${APP.stats.jobs ?? "–"} roles</span>
-    </div>
-  </div>`;
+  const tab = (v, label, on) => `<button class="seg-opt${on ? " on" : ""}" ${on ? 'aria-current="page"' : ""} onclick="go('${v}')">${label}</button>`;
+  return `<header class="nav">
+    <div class="nav-brand">Job Pipeline</div>
+    <nav class="seg" aria-label="Sections">
+      ${tab("board", "Board", APP.view === "board" || APP.view === "job")}
+      ${tab("setup", `Setup${todo ? ` <span class="badge" aria-label="${todo} unfinished">${todo}</span>` : ""}`, APP.view === "setup")}
+    </nav>
+    <span class="t-footnote num nav-meta" style="margin-left:auto">${APP.stats.jobs ?? "–"} roles · api :8000</span>
+    <button class="btn btn-primary btn-sm" onclick="go('add')">+ Add Role</button>
+  </header>`;
 }
 
 // First-run banner. Named rather than counted, because "set your API key" and
@@ -197,19 +221,19 @@ const NEEDS_COPY = {
 function banner() {
   const needs = setupIncomplete();
   if (!needs.length) return "";
-  return `<div style="border-bottom:2px solid var(--color-accent);background:var(--color-accent-100);padding:14px 20px">
-    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-      <span style="font-family:var(--font-heading);font-weight:800;font-size:14px">Finish setup</span>
-      <span style="font-size:12.5px;color:var(--color-neutral-800)">${needs.length} item${needs.length > 1 ? "s" : ""} left before this app is really yours.</span>
-      <button class="btn btn-primary" style="margin-left:auto" onclick="go('setup')">Open Setup</button>
+  return `<div style="padding:16px 20px 0"><div class="note note-warning" role="status" style="display:flex;align-items:flex-start;gap:16px;padding:14px 16px">
+    <div style="flex:1;min-width:0">
+      <div class="t-headline">Finish Setup</div>
+      <div class="t-subhead" style="margin-top:2px">${needs.length} item${needs.length > 1 ? "s" : ""} left before this app is really yours.</div>
+      <ul class="t-subhead" style="margin:8px 0 0;padding-left:18px">
+        ${needs.map(k => `<li><strong>${esc(NEEDS_COPY[k][0])}</strong> — ${esc(NEEDS_COPY[k][1])}</li>`).join("")}
+      </ul>
     </div>
-    <ul style="margin:8px 0 0;padding-left:18px;font-size:12.5px;color:var(--color-neutral-800)">
-      ${needs.map(k => `<li><strong>${esc(NEEDS_COPY[k][0])}</strong> — ${esc(NEEDS_COPY[k][1])}</li>`).join("")}
-    </ul>
-  </div>`;
+    <button class="btn btn-primary btn-sm" onclick="go('setup')">Open Setup</button>
+  </div></div>`;
 }
 
-const kicker = (t) => `<div style="font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--color-neutral-700)">${t}</div>`;
+const kicker = (t) => `<div class="section-header">${t}</div>`;
 
 function filtered() {
   const q = APP.query.trim().toLowerCase();
@@ -232,7 +256,7 @@ function filterList(v) {
 }
 
 function resumeTag(j) {
-  if (j.any_approved) return `<span class="tag tag-outline">approved</span>`;
+  if (j.any_approved) return `<span class="tag tag-success">Approved</span>`;
   if (j.resume_count) return `<span class="tag tag-neutral">${j.resume_count} draft${j.resume_count > 1 ? "s" : ""}</span>`;
   return "";
 }
@@ -240,70 +264,69 @@ function resumeTag(j) {
 function viewBoard() {
   const s = APP.stats;
   const health = [
-    { label: "Roles", value: s.jobs, note: "in the board" },
-    { label: "Scored", value: s.scored, note: "fit-scored" },
-    { label: "Top fit", value: s.top_fit, note: "best match" },
-    { label: "Drafts", value: s.drafts, note: `${s.roles_with_drafts} roles` },
-    { label: "Approved", value: s.approved, note: "ready to send" },
+    { label: "Roles", value: s.jobs, note: "On the board" },
+    { label: "Scored", value: s.scored, note: "Fit-scored" },
+    { label: "Top fit", value: s.top_fit, note: "Best match" },
+    { label: "Drafts", value: s.drafts, note: `${s.roles_with_drafts ?? 0} role${s.roles_with_drafts === 1 ? "" : "s"}` },
+    { label: "Approved", value: s.approved, note: "Ready to send" },
   ];
   const rows = filtered();
-  const strip = `<div style="display:grid;grid-template-columns:repeat(5,1fr);border-bottom:2px solid var(--color-divider)">
-    ${health.map(h => `<div style="padding:14px 20px;border-right:1px solid var(--color-divider)">
-      ${kicker(h.label)}
-      <div style="font-family:var(--font-heading);font-weight:800;font-size:26px;line-height:1.1;margin-top:4px">${h.value ?? "–"}</div>
-      <div style="font-size:11px;color:var(--color-neutral-700)">${h.note}</div>
+  const strip = `<div class="group stats">
+    ${health.map(h => `<div style="padding:14px 18px">
+      <div class="section-header">${h.label}</div>
+      <div class="num" style="font-family:var(--font-rounded);font-weight:700;font-size:26px;line-height:32px;letter-spacing:-.02em">${h.value ?? "–"}</div>
+      <div class="t-caption">${h.note}</div>
     </div>`).join("")}
   </div>`;
 
-  const toolbar = `<div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px 12px;padding:12px 20px;border-bottom:1px solid var(--color-divider)">
-    <div class="seg">
+  const toolbar = `<div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px 12px">
+    <div class="seg" role="radiogroup" aria-label="Layout">
       <label class="seg-opt"><input type="radio" name="bv" ${APP.boardView === "board" ? "checked" : ""} onchange="APP.boardView='board';render()"><span>Board</span></label>
       <label class="seg-opt"><input type="radio" name="bv" ${APP.boardView === "table" ? "checked" : ""} onchange="APP.boardView='table';render()"><span>Table</span></label>
     </div>
-    <input class="input" style="flex:1 1 180px;max-width:280px" placeholder="filter company / title / track" value="${esc(APP.query)}" oninput="filterList(this.value)">
-    <span id="filtercount" style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--color-neutral-700)">${rows.length} of ${APP.jobs.length}</span>
-    <button class="btn btn-primary" style="margin-left:auto" onclick="go('add')">Add role manually</button>
+    <input class="input input-search" type="search" aria-label="Filter roles" style="flex:1 1 180px;max-width:300px" placeholder="Company, title or track" value="${esc(APP.query)}" oninput="filterList(this.value)">
+    <span id="filtercount" class="t-footnote num">${rows.length} of ${APP.jobs.length}</span>
   </div>`;
 
-  const ingestRow = `<div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px 12px;padding:10px 20px;border-bottom:1px solid var(--color-divider)">
-    <span style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--color-neutral-700)">Ingest window</span>
-    <div class="seg">
-      ${[1, 2, 3, 4, 5, 6, 7].map(d => `<label class="seg-opt"><input type="radio" name="iw" ${APP.ingestDays === d ? "checked" : ""} onchange="APP.ingestDays=${d};render()" ${APP.ingesting ? "disabled" : ""}><span>${d}d</span></label>`).join("")}
+  const ingestRow = `<div class="card" style="display:flex;align-items:center;flex-wrap:wrap;gap:10px 12px;padding:10px 14px">
+    <span class="t-subhead" style="font-weight:600">Ingest window</span>
+    <div class="seg" role="radiogroup" aria-label="Ingest window in days">
+      ${[1, 2, 3, 4, 5, 6, 7].map(d => `<label class="seg-opt" style="padding:0 9px"><input type="radio" name="iw" ${APP.ingestDays === d ? "checked" : ""} onchange="APP.ingestDays=${d};render()" ${APP.ingesting ? "disabled" : ""}><span>${d}d</span></label>`).join("")}
     </div>
-    <span style="flex:0 1 auto;font-size:11.5px;color:var(--color-neutral-600)">${APP.ingesting ? "▸ " + esc(APP.ingestMsg) : `Gmail query newer_than:${APP.ingestDays}d · scores only new postings`}</span>
-    <button class="btn btn-secondary" style="margin-left:auto" onclick="runPipeline()" ${APP.ingesting ? "disabled" : ""}>${APP.ingesting ? "Ingesting…" : "Run pipeline"}</button>
+    <span class="t-footnote" role="status">${APP.ingesting ? esc(APP.ingestMsg) : `Gmail query newer_than:${APP.ingestDays}d · scores only new postings`}</span>
+    <button class="btn btn-secondary btn-sm" style="margin-left:auto" onclick="runPipeline()" ${APP.ingesting ? "disabled" : ""}>${APP.ingesting ? "Ingesting…" : "Run Pipeline"}</button>
   </div>`;
 
-  return strip + toolbar + ingestRow + `<div id="boardlist">${APP.boardView === "board" ? board(rows) : table(rows)}</div>`;
+  return `<div style="padding:16px 20px 60px;display:flex;flex-direction:column;gap:14px">`
+    + strip + ingestRow + toolbar + `<div id="boardlist">${APP.boardView === "board" ? board(rows) : table(rows)}</div></div>`;
 }
 
 function board(rows) {
   const byStatus = Object.fromEntries(STATUSES.map(s => [s, []]));
   rows.forEach(j => (byStatus[j.status] || byStatus.interested).push(j));
-  return `<div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:start">
-    ${STATUSES.map(st => `<div class="col-drop" data-status="${st}" style="border-right:1px solid var(--color-divider);min-height:70vh;padding-bottom:40px">
-      <div style="display:flex;align-items:baseline;gap:8px;padding:14px 16px 10px;border-bottom:2px solid var(--color-divider);position:sticky;top:57px;background:var(--color-bg);z-index:10">
-        <span style="font-family:var(--font-heading);font-weight:800;font-size:12px;letter-spacing:.12em;text-transform:uppercase">${st}</span>
-        <span style="font-size:12px;color:var(--color-neutral-700);margin-left:auto">${byStatus[st].length}</span>
+  return `<div class="kanban">
+    ${STATUSES.map(st => `<section class="col-drop well" data-status="${st}" aria-label="${st}">
+      <div style="display:flex;align-items:baseline;gap:8px;padding:4px 6px 10px">
+        <span class="t-headline" style="text-transform:capitalize">${st}</span>
+        <span class="t-footnote num" style="margin-left:auto">${byStatus[st].length}</span>
       </div>
-      <div style="display:flex;flex-direction:column;gap:1px;padding:1px 0">
+      <div style="display:flex;flex-direction:column;gap:8px">
         ${byStatus[st].map(j => card(j)).join("")}
       </div>
-    </div>`).join("")}
+    </section>`).join("")}
   </div>`;
 }
 
 function card(j) {
-  return `<div class="jobcard" draggable="true" data-id="${j.id}" onclick="openJob(${j.id})" style="border-left:3px solid ${scoreColor(j.fit_score)}">
+  return `<div class="jobcard card" draggable="true" data-id="${j.id}" tabindex="0" role="button"
+      aria-label="${esc(j.company)}, ${esc(j.title)}, fit ${scoreLabel(j.fit_score)}"
+      onclick="openJob(${j.id})" onkeydown="if(event.key==='Enter'){openJob(${j.id})}">
     <div style="display:flex;align-items:flex-start;gap:10px">
       <div style="flex:1;min-width:0">
-        <div style="font-family:var(--font-heading);font-weight:800;font-size:14px;line-height:1.2">${esc(j.company)}</div>
-        <div style="font-size:12.5px;color:var(--color-neutral-800);margin-top:2px">${esc(j.title)}</div>
+        <div class="t-headline" style="overflow-wrap:anywhere">${esc(j.company)}</div>
+        <div class="t-subhead" style="color:var(--label-2);margin-top:2px">${esc(j.title)}</div>
       </div>
-      <div style="text-align:right;line-height:1">
-        <div style="font-family:var(--font-heading);font-weight:800;font-size:22px;color:${scoreColor(j.fit_score)}">${scoreLabel(j.fit_score)}</div>
-        <div style="font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:var(--color-neutral-600)">fit</div>
-      </div>
+      ${fitRing(j.fit_score, 38)}
     </div>
     <div style="display:flex;align-items:center;gap:4px;margin-top:10px">
       <div style="display:flex;flex-wrap:wrap;gap:4px;flex:1;min-width:0">
@@ -311,25 +334,25 @@ function card(j) {
         ${j.location ? `<span class="tag tag-neutral">${esc(j.location)}</span>` : ""}
         ${resumeTag(j)}
       </div>
-      <button class="qdel" title="Delete role" onclick="event.stopPropagation();quickDelete(${j.id})">✕</button>
+      <button class="btn btn-icon qdel" aria-label="Delete role" title="Delete role" onclick="event.stopPropagation();quickDelete(${j.id})">✕</button>
     </div>
   </div>`;
 }
 
 function table(rows) {
-  return `<div style="padding:0 20px 60px"><table class="table">
-    <thead><tr><th style="width:34px">#</th><th>Company</th><th>Role</th><th>Track</th><th>Location</th><th style="text-align:right">Fit</th><th>Status</th><th>Resume</th><th></th></tr></thead>
+  return `<div class="group" style="overflow-x:auto"><table class="table">
+    <thead><tr><th style="width:44px">#</th><th>Company</th><th>Role</th><th>Track</th><th>Location</th><th style="text-align:center">Fit</th><th>Status</th><th>Resume</th><th><span class="sr-only">Actions</span></th></tr></thead>
     <tbody>
-      ${rows.map(j => `<tr style="cursor:pointer" onclick="openJob(${j.id})">
-        <td style="color:var(--color-neutral-600);font-size:12px">${j.id}</td>
+      ${rows.map(j => `<tr style="cursor:pointer" tabindex="0" onclick="openJob(${j.id})" onkeydown="if(event.key==='Enter'){openJob(${j.id})}">
+        <td class="t-footnote num">${j.id}</td>
         <td style="font-weight:600">${esc(j.company)}</td>
         <td>${esc(j.title)}</td>
-        <td style="font-size:12.5px;color:var(--color-neutral-800)">${esc(j.track || "")}</td>
-        <td style="font-size:12.5px;color:var(--color-neutral-800)">${esc(j.location || "")}</td>
-        <td style="text-align:right;font-family:var(--font-heading);font-weight:800;color:${scoreColor(j.fit_score)}">${scoreLabel(j.fit_score)}</td>
-        <td><span class="tag tag-neutral">${esc(j.status)}</span></td>
-        <td>${resumeTag(j) || '<span style="color:var(--color-neutral-500);font-size:12px">—</span>'}</td>
-        <td style="text-align:right;white-space:nowrap"><button class="qdel" title="Delete role" onclick="event.stopPropagation();quickDelete(${j.id})">✕</button> <span style="color:var(--color-accent);font-weight:800">→</span></td>
+        <td class="t-subhead" style="color:var(--label-2)">${esc(j.track || "")}</td>
+        <td class="t-subhead" style="color:var(--label-2)">${esc(j.location || "")}</td>
+        <td style="text-align:center;padding-block:6px">${fitRing(j.fit_score, 32)}</td>
+        <td><span class="tag tag-neutral" style="text-transform:capitalize">${esc(j.status)}</span></td>
+        <td>${resumeTag(j) || '<span class="t-footnote">—</span>'}</td>
+        <td style="text-align:right;white-space:nowrap"><button class="btn btn-icon qdel" aria-label="Delete role" title="Delete role" onclick="event.stopPropagation();quickDelete(${j.id})">✕</button> <span aria-hidden="true" style="color:var(--label-3);font-size:18px">›</span></td>
       </tr>`).join("")}
     </tbody>
   </table></div>`;
@@ -350,41 +373,41 @@ function wireDrag() {
 function viewJob() {
   const j = APP.job;
   const tags = [j.track, j.location, j.salary].filter(Boolean).map(t => `<span class="tag tag-neutral">${esc(t)}</span>`).join("");
-  const statusSeg = `<div class="seg">${STATUSES.map(s => `<label class="seg-opt"><input type="radio" name="st" ${j.status === s ? "checked" : ""} onchange="setStatus(${j.id},'${s}')"><span>${s}</span></label>`).join("")}</div>`;
-  return `<div>
-    <div style="padding:16px 20px 0"><button class="btn btn-ghost" style="padding-left:0" onclick="go('board')">← Board</button></div>
-    <div style="display:flex;align-items:flex-start;gap:24px;padding:6px 20px 18px;border-bottom:2px solid var(--color-divider)">
-      <div style="flex:1;min-width:0">
-        <div style="font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--color-accent)">${esc(j.source)} · job #${j.id}</div>
-        <h2 style="margin:6px 0 2px">${esc(j.title)}</h2>
-        <div style="font-size:16px;color:var(--color-neutral-800)">${esc(j.company)}</div>
+  const statusSeg = `<div class="seg" role="radiogroup" aria-label="Status">${STATUSES.map(s => `<label class="seg-opt"><input type="radio" name="st" ${j.status === s ? "checked" : ""} onchange="setStatus(${j.id},'${s}')"><span>${cap(s)}</span></label>`).join("")}</div>`;
+  return `<div style="max-width:1320px;margin:0 auto;padding:12px 20px 60px">
+    <button class="btn btn-ghost" style="padding-left:4px" onclick="go('board')">‹ Board</button>
+    <div class="card" style="display:flex;align-items:center;gap:24px;padding:20px 24px;margin-top:8px;flex-wrap:wrap">
+      <div style="flex:1;min-width:260px">
+        <div class="t-footnote">${esc(j.source)} · Job #${j.id}</div>
+        <h1 class="t-title-1" style="margin:4px 0 2px">${esc(j.title)}</h1>
+        <div class="t-title-3" style="font-weight:400;color:var(--label-2)">${esc(j.company)}</div>
         <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:12px;align-items:center">
           ${tags}
-          ${j.url ? `<a class="tag tag-outline" href="${esc(j.url)}" target="_blank" rel="noreferrer">Open posting ↗</a>` : ""}
+          ${j.url ? `<a class="tag tag-accent" href="${esc(j.url)}" target="_blank" rel="noreferrer">Open Posting ↗</a>` : ""}
         </div>
       </div>
-      <div style="text-align:right">
-        <div style="font-family:var(--font-heading);font-weight:800;font-size:56px;line-height:1;color:${scoreColor(j.fit_score)}">${scoreLabel(j.fit_score)}</div>
-        <div style="font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--color-neutral-700)">fit score</div>
+      <div style="text-align:center">
+        ${fitRing(j.fit_score, 88, 3.2)}
+        <div class="t-caption" style="margin-top:6px">Fit score</div>
       </div>
-      <div style="width:190px;display:flex;flex-direction:column;gap:8px">
-        <button class="btn btn-primary btn-block" onclick="tailor(${j.id})" ${APP.tailoring ? "disabled" : ""}>${APP.tailoring ? "Tailoring…" : (j.resumes.length ? "Re-tailor resume" : "Tailor resume")}</button>
-        <button class="btn btn-secondary btn-block" onclick="archiveJob(${j.id})">Delete role</button>
+      <div style="width:180px;display:flex;flex-direction:column;gap:8px">
+        <button class="btn btn-primary btn-block" onclick="tailor(${j.id})" ${APP.tailoring ? "disabled" : ""}>${APP.tailoring ? "Tailoring…" : (j.resumes.length ? "Re-tailor Resume" : "Tailor Resume")}</button>
+        <button class="btn btn-destructive btn-block" onclick="archiveJob(${j.id})">Delete Role</button>
       </div>
     </div>
-    <div style="display:flex;align-items:center;gap:10px;padding:12px 20px;border-bottom:1px solid var(--color-divider)">
-      ${kicker("Status")} ${statusSeg}
-      <span style="margin-left:auto;font-size:11px;color:var(--color-neutral-600)">applications.db row ${j.id}</span>
+    <div style="display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:16px 4px">
+      <span class="section-header">Status</span> ${statusSeg}
+      <span class="t-footnote" style="margin-left:auto">applications.db row ${j.id}</span>
     </div>
-    <div style="display:grid;grid-template-columns:minmax(0,44fr) minmax(0,56fr);align-items:start">
-      <div style="border-right:1px solid var(--color-divider);padding:20px;min-height:60vh">
-        ${j.fit_rationale ? `${kicker("Fit rationale")}<div style="background:var(--color-surface);padding:14px;font-size:13.5px;line-height:1.6;margin:8px 0 20px">${esc(j.fit_rationale)}</div>` : ""}
-        ${j.missing_keywords && j.missing_keywords.length ? `${kicker("Missing keywords")}<div style="display:flex;flex-wrap:wrap;gap:5px;margin:8px 0 20px">${j.missing_keywords.map(m => `<span class="tag tag-accent">${esc(m)}</span>`).join("")}</div>` : ""}
-        <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">${kicker("Job description")}<span style="font-size:11px;color:var(--color-neutral-600)">alerts carry a teaser — paste the full JD, then Save + Tailor</span></div>
-        <textarea id="jdText" class="input" style="min-height:280px;font-size:13px;line-height:1.6">${esc(j.jd_text)}</textarea>
-        <div style="margin-top:8px"><button class="btn btn-secondary" onclick="saveJd(${j.id})">Save JD</button></div>
+    <div class="split">
+      <div class="card" style="padding:20px">
+        ${j.fit_rationale ? `${kicker("Fit rationale")}<div class="t-callout" style="line-height:21px;margin:6px 0 20px">${esc(j.fit_rationale)}</div>` : ""}
+        ${j.missing_keywords && j.missing_keywords.length ? `${kicker("Missing keywords")}<div style="display:flex;flex-wrap:wrap;gap:5px;margin:8px 0 20px">${j.missing_keywords.map(m => `<span class="tag tag-warning">${esc(m)}</span>`).join("")}</div>` : ""}
+        <div style="display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;margin-bottom:8px">${kicker("Job description")}<span class="t-footnote">Alerts carry a teaser — paste the full JD, then save and tailor.</span></div>
+        <textarea id="jdText" class="input" aria-label="Job description" style="min-height:280px;font-size:13px;line-height:1.6">${esc(j.jd_text)}</textarea>
+        <div style="margin-top:10px"><button class="btn btn-secondary btn-sm" onclick="saveJd(${j.id})">Save JD</button></div>
       </div>
-      <div style="padding:20px;min-height:60vh">${resumePane()}</div>
+      <div class="card" style="padding:20px;min-height:50vh">${resumePane()}</div>
     </div>
   </div>`;
 }
@@ -392,47 +415,47 @@ function viewJob() {
 function resumePane() {
   const j = APP.job;
   if (APP.tailoring) {
-    return `<div style="border:2px solid var(--color-divider);padding:24px;background:var(--color-surface)">
-      <div id="tailorStage" style="font-family:var(--font-heading);font-weight:800;font-size:16px;animation:pulse 1.2s infinite">${esc(APP.tailorStage)}</div>
-      <div style="height:6px;background:var(--color-neutral-300);margin-top:14px;overflow:hidden"><div style="height:6px;background:var(--color-accent);width:40%;animation:pulse 1.2s infinite"></div></div>
-      <div style="font-size:11.5px;color:var(--color-neutral-700);margin-top:8px">POST /api/jobs/${j.id}/tailor — two quality-tier calls (draft + grounding), then docx render.</div>
+    return `<div class="well" style="padding:24px" role="status">
+      <div id="tailorStage" class="t-headline">${esc(APP.tailorStage)}</div>
+      <div class="progress" style="margin-top:14px"><i></i></div>
+      <div class="t-footnote" style="margin-top:10px">POST /api/jobs/${j.id}/tailor — two quality-tier calls (draft + grounding), then docx render.</div>
     </div>`;
   }
   if (!j.resumes.length) {
-    return `<div style="border:2px dashed var(--color-divider);padding:36px 24px">
-      <div style="font-family:var(--font-heading);font-weight:800;font-size:18px">No resume for this role.</div>
-      <div style="font-size:13px;color:var(--color-neutral-700);margin-top:6px;max-width:46ch">Tailor one from data/fact_bank.md (drafts against this JD, then a grounding check, ~20s), or upload a resume you already have.</div>
-      <div style="display:flex;gap:8px;margin-top:14px">
-        <button class="btn btn-primary" onclick="tailor(${j.id})">Tailor resume</button>
-        <button class="btn btn-secondary" onclick="pickUpload(${j.id})">Upload existing</button>
+    return `<div style="text-align:center;padding:56px 24px">
+      <div class="t-title-3">No Resume Yet</div>
+      <div class="t-subhead" style="color:var(--label-2);margin:6px auto 0;max-width:46ch">Tailor one from data/fact_bank.md (drafts against this JD, then a grounding check, ~20s), or upload a resume you already have.</div>
+      <div style="display:flex;justify-content:center;gap:8px;margin-top:18px">
+        <button class="btn btn-primary" onclick="tailor(${j.id})">Tailor Resume</button>
+        <button class="btn btn-secondary" onclick="pickUpload(${j.id})">Upload Existing</button>
       </div>
     </div>`;
   }
   const r = APP.resume;
-  const tabs = j.resumes.map(v => `<button class="btn" style="font-size:12px;padding:5px 12px;border:1px solid var(--color-divider);${v.id === r.id ? "background:var(--color-accent);color:var(--color-bg)" : "background:var(--color-surface)"}" onclick="selectResume(${v.id})">v${v.version}</button>`).join("");
-  const groundTag = r.source === "uploaded" ? `<span class="tag tag-neutral">uploaded</span>`
-    : r.grounded === 1 ? `<span class="tag tag-neutral">grounded</span>`
-    : r.grounded === 0 ? `<span class="tag tag-accent">flagged</span>` : "";
-  const apprTag = r.approved ? `<span class="tag tag-outline">approved</span>` : "";
+  const tabs = j.resumes.map(v => `<button class="seg-opt${v.id === r.id ? " on" : ""}" onclick="selectResume(${v.id})">v${v.version}</button>`).join("");
+  const groundTag = r.source === "uploaded" ? `<span class="tag tag-neutral">Uploaded</span>`
+    : r.grounded === 1 ? `<span class="tag tag-success">Grounded</span>`
+    : r.grounded === 0 ? `<span class="tag tag-warning">Flagged</span>` : "";
+  const apprTag = r.approved ? `<span class="tag tag-success">Approved</span>` : "";
   const flags = (r.grounding && r.grounding.claims || []).filter(c => !c.supported);
   return `<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
       ${kicker("Resumes")}
-      <div style="display:flex;gap:6px;margin-left:auto;align-items:center">
-        <button class="btn btn-ghost" style="font-size:12px" onclick="pickUpload(${j.id})">+ Upload</button>
-        <div style="display:flex;gap:1px">${tabs}</div>
+      <div style="display:flex;gap:8px;margin-left:auto;align-items:center">
+        <button class="btn btn-ghost btn-sm" onclick="pickUpload(${j.id})">+ Upload</button>
+        <div class="seg" aria-label="Versions">${tabs}</div>
       </div>
     </div>
-    <div style="display:flex;align-items:center;gap:8px;padding:10px 12px;background:var(--color-surface);border-bottom:2px solid var(--color-divider)">
-      <span style="font-family:var(--font-heading);font-weight:800;font-size:14px">v${r.version}</span>
+    <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding-bottom:12px;border-bottom:0.5px solid var(--separator)">
+      <span class="t-headline">v${r.version}</span>
       ${groundTag} ${apprTag}
-      <span style="font-size:11px;color:var(--color-neutral-600)">${esc(r.created_at || "")}</span>
+      <span class="t-footnote">${esc(r.created_at || "")}</span>
       <div style="margin-left:auto;display:flex;gap:6px">
-        <button class="btn btn-secondary" onclick="download(${r.id})">Download</button>
-        <button class="btn btn-primary" onclick="approve(${r.id})" ${r.approved ? "disabled" : ""}>Approve</button>
+        <button class="btn btn-secondary btn-sm" onclick="download(${r.id})">Download</button>
+        <button class="btn btn-primary btn-sm" onclick="approve(${r.id})" ${r.approved ? "disabled" : ""}>${r.approved ? "Approved" : "Approve"}</button>
       </div>
     </div>
     ${r.source === "uploaded" ? uploadedView(r) : `
-    <div class="seg" style="margin:12px 0">
+    <div class="seg" role="radiogroup" aria-label="Resume view" style="margin:12px 0">
       <label class="seg-opt"><input type="radio" name="rt" ${APP.rtab === "preview" ? "checked" : ""} onchange="APP.rtab='preview';render()"><span>Preview</span></label>
       <label class="seg-opt"><input type="radio" name="rt" ${APP.rtab === "grounding" ? "checked" : ""} onchange="APP.rtab='grounding';render()"><span>Grounding (${flags.length} flagged)</span></label>
     </div>
@@ -441,38 +464,41 @@ function resumePane() {
 
 function uploadedView(r) {
   const name = (r.file_path || "").split(/[\\/]/).pop();
-  return `<div style="border:2px solid var(--color-divider);padding:28px 24px;margin-top:12px;background:var(--color-surface)">
-    <div style="font-family:var(--font-heading);font-weight:800;font-size:16px">Uploaded resume</div>
-    <div style="font-size:13px;color:var(--color-neutral-700);margin-top:6px;max-width:48ch">This file wasn't generated by the pipeline, so there's no preview or grounding check. Use Download above to open it.</div>
-    <div style="font-size:12px;color:var(--color-neutral-600);margin-top:10px">${esc(name)}</div>
+  return `<div class="well" style="padding:24px;margin-top:12px">
+    <div class="t-headline">Uploaded Resume</div>
+    <div class="t-subhead" style="color:var(--label-2);margin-top:6px;max-width:48ch">This file wasn't generated by the pipeline, so there's no preview or grounding check. Use Download above to open it.</div>
+    <div class="t-footnote" style="margin-top:10px;font-family:var(--font-mono)">${esc(name)}</div>
   </div>`;
 }
 
+// A sheet of paper, not app chrome: fixed white page, Calibri, and the navy and
+// grey the .docx renderer uses (stages/render.py), in both appearances.
 function resumePreview(d) {
   if (!d) return `<div class="text-muted" style="padding:20px">Draft file unavailable.</div>`;
-  const secHead = (t) => `<div style="font-family:var(--font-heading);font-weight:800;font-size:11px;letter-spacing:.14em;text-transform:uppercase;margin:18px 0 8px;border-bottom:1px solid var(--color-divider);padding-bottom:4px">${t}</div>`;
-  return `<div style="background:var(--color-neutral-100);border:1px solid var(--color-divider);padding:30px 34px;box-shadow:var(--shadow-sm)">
-    <div style="font-family:var(--font-heading);font-weight:800;font-size:26px;letter-spacing:-.02em">TREVOR SITHISAKD</div>
-    <div style="font-size:12.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--color-accent-700);margin-top:2px">${esc(d.tagline)}</div>
-    <div style="height:2px;background:var(--color-divider);margin:14px 0"></div>
-    <div style="font-size:12.5px;line-height:1.6">${esc(d.profile)}</div>
+  const NAVY = "#1f3864", GREY = "#444444";
+  const secHead = (t) => `<div style="font-weight:700;font-size:13px;color:${NAVY};margin:16px 0 6px;border-bottom:1px solid #c9ced8;padding-bottom:3px">${t}</div>`;
+  return `<div class="paper" style="background:#fff;color:#111;font-family:Calibri,Carlito,'Segoe UI',sans-serif;border-radius:4px;padding:30px 34px;box-shadow:var(--shadow-raised)">
+    <div style="font-weight:700;font-size:24px;color:${NAVY}">Trevor Sithisakd</div>
+    <div style="font-weight:700;font-size:13px;color:${GREY};margin-top:2px">${esc(d.tagline)}</div>
+    <div style="height:1px;background:#c9ced8;margin:12px 0"></div>
+    <div style="font-size:12.5px;line-height:1.55">${esc(d.profile)}</div>
     ${secHead("Projects")}
     ${(d.projects || []).map(p => `<div style="margin-bottom:12px">
       <div style="display:flex;gap:8px;align-items:baseline">
-        <span style="font-weight:600;font-size:13px">${esc(p.title)}</span>
-        <span style="font-size:12.5px;color:var(--color-accent-700)">— ${esc(p.angle)}</span>
-        <span style="margin-left:auto;font-size:11.5px;color:var(--color-neutral-700)">${esc(p.year)}</span>
+        <span style="font-weight:700;font-size:13px">${esc(p.title)}</span>
+        <span style="font-size:12.5px">— ${esc(p.angle)}</span>
+        <span style="margin-left:auto;font-size:11.5px;color:${GREY}">${esc(p.year)}</span>
       </div>
-      <div style="font-style:italic;font-size:11.5px;color:var(--color-neutral-700)">${esc(p.stack)} · ${esc(p.url)}</div>
-      <ul style="margin:5px 0 0;padding-left:16px">${(p.bullets || []).map(b => `<li style="font-size:12.5px;line-height:1.55;margin-bottom:2px">${esc(b)}</li>`).join("")}</ul>
+      <div style="font-style:italic;font-size:11.5px;color:${GREY}">${esc(p.stack)} · ${esc(p.url)}</div>
+      <ul style="margin:5px 0 0;padding-left:16px">${(p.bullets || []).map(b => `<li style="font-size:12.5px;line-height:1.5;margin-bottom:2px">${esc(b)}</li>`).join("")}</ul>
     </div>`).join("")}
     ${secHead("Skills")}
-    ${(d.skills || []).map(s => `<div style="display:grid;grid-template-columns:170px 1fr;gap:10px;font-size:12.5px;margin-bottom:3px"><span style="font-weight:600">${esc(s.label)}</span><span>${esc(s.content)}</span></div>`).join("")}
-    ${secHead("Education")}<div style="font-size:12.5px;line-height:1.55">${esc(d.education)}</div>
+    ${(d.skills || []).map(s => `<div style="font-size:12.5px;margin-bottom:3px"><span style="font-weight:700">${esc(s.label)}:</span> ${esc(s.content)}</div>`).join("")}
+    ${secHead("Education")}<div style="font-size:12.5px;line-height:1.5">${esc(d.education)}</div>
     ${(d.experience || []).length ? secHead("Experience") : ""}
     ${(d.experience || []).map(e => `<div style="margin-bottom:10px">
-      <div style="display:flex;gap:8px;align-items:baseline"><span style="font-weight:600;font-size:13px">${esc(e.role)}</span><span style="font-size:12.5px;color:var(--color-neutral-700)">${esc(e.org)}</span><span style="margin-left:auto;font-size:11.5px;color:var(--color-neutral-700)">${esc(e.dates)}</span></div>
-      <ul style="margin:4px 0 0;padding-left:16px">${(e.bullets || []).map(b => `<li style="font-size:12.5px;line-height:1.55">${esc(b)}</li>`).join("")}</ul>
+      <div style="display:flex;gap:8px;align-items:baseline"><span style="font-weight:700;font-size:13px">${esc(e.role)}</span><span style="font-size:12.5px">${esc(e.org)}</span><span style="margin-left:auto;font-style:italic;font-size:11.5px;color:${GREY}">${esc(e.dates)}</span></div>
+      <ul style="margin:4px 0 0;padding-left:16px">${(e.bullets || []).map(b => `<li style="font-size:12.5px;line-height:1.5">${esc(b)}</li>`).join("")}</ul>
     </div>`).join("")}
   </div>`;
 }
@@ -480,20 +506,20 @@ function resumePreview(d) {
 function grounding(r) {
   const claims = (r.grounding && r.grounding.claims) || [];
   if (!claims.length) return `<div class="text-muted" style="padding:20px">No grounding report for this version.</div>`;
-  const ok = claims.filter(c => c.supported).length;
-  const stat = [{ l: "Claims", v: claims.length, c: "var(--color-text)" }, { l: "Supported", v: ok, c: "var(--color-neutral-900)" }, { l: "Flagged", v: claims.length - ok, c: (claims.length - ok) ? "var(--color-accent)" : "var(--color-neutral-900)" }];
-  return `<div style="display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--color-divider);margin-bottom:14px">
-      ${stat.map(g => `<div style="padding:10px 14px;border-right:1px solid var(--color-divider)">${kicker(g.l)}<div style="font-family:var(--font-heading);font-weight:800;font-size:22px;color:${g.c}">${g.v}</div></div>`).join("")}
+  const ok = claims.filter(c => c.supported).length, bad = claims.length - ok;
+  const stat = [{ l: "Claims", v: claims.length, c: "var(--label)" }, { l: "Supported", v: ok, c: "var(--label)" }, { l: "Flagged", v: bad, c: bad ? "var(--orange)" : "var(--label)" }];
+  return `<div class="well stats" style="margin-bottom:14px">
+      ${stat.map(g => `<div style="padding:10px 14px">${kicker(g.l)}<div class="num" style="font-family:var(--font-rounded);font-weight:700;font-size:22px;color:${g.c}">${g.v}</div></div>`).join("")}
     </div>
-    <div style="font-size:12px;color:var(--color-neutral-700);margin-bottom:10px">Every claim is checked against data/fact_bank.md. An unsupported claim blocks the approve gate until you edit or accept it.</div>
-    <div style="display:flex;flex-direction:column;gap:1px">
-      ${claims.map(c => { const edge = c.supported ? "var(--color-neutral-400)" : "var(--color-accent)"; return `<div style="background:var(--color-surface);padding:12px 14px;border-left:3px solid ${edge}">
+    <div class="t-footnote" style="margin-bottom:10px">Every claim is checked against data/fact_bank.md. An unsupported claim blocks the approve gate until you edit or accept it.</div>
+    <div class="group" style="box-shadow:none;border:0.5px solid var(--separator)">
+      ${claims.map(c => `<div class="row" style="flex-direction:column;align-items:stretch;gap:6px;padding:12px 14px">
         <div style="display:flex;gap:10px;align-items:flex-start">
-          <span style="font-family:var(--font-heading);font-weight:800;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:${edge};min-width:96px">${c.supported ? "Supported" : "Unsupported"}</span>
-          <span style="font-size:12.5px;line-height:1.55;flex:1">${esc(c.claim)}</span>
+          <span class="tag ${c.supported ? "tag-success" : "tag-danger"}" style="min-width:94px;justify-content:center">${c.supported ? "Supported" : "Unsupported"}</span>
+          <span class="t-subhead" style="flex:1">${esc(c.claim)}</span>
         </div>
-        ${c.evidence ? `<div style="display:flex;gap:10px;margin-top:6px;padding-left:106px"><span style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--color-neutral-600)">evidence</span><span style="font-size:12px;color:var(--color-neutral-800);font-style:italic">${esc(c.evidence)}</span></div>` : ""}
-      </div>`; }).join("")}
+        ${c.evidence ? `<div style="display:flex;gap:10px;padding-left:104px"><span class="t-caption">Evidence</span><span class="t-footnote" style="font-style:italic">${esc(c.evidence)}</span></div>` : ""}
+      </div>`).join("")}
     </div>`;
 }
 
@@ -507,22 +533,22 @@ function viewAdd() {
     { k: "salary", label: "Salary", span: 1, ph: "$110k–125k" },
     { k: "deadline", label: "Deadline (YYYY-MM-DD)", span: 1, ph: "2026-08-12" },
   ];
-  return `<div style="max-width:1100px;padding:26px 20px 80px">
-    <div style="font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--color-accent)">Manual entry</div>
-    <h2 style="margin:6px 0 4px">Track a role found outside the pipeline</h2>
-    <div style="font-size:13.5px;color:var(--color-neutral-800);max-width:70ch">Paste a posting you found on a careers page or referral. It skips ingest + extract, lands in the jobs table with source = manual, and gets fit-scored like everything else.</div>
-    <hr class="hr">
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:18px 24px">
-      ${F.map(f => `<div class="field"><label>${f.label}</label><input id="f_${f.k}" class="input" placeholder="${f.ph}"></div>`).join("")}
-      <div class="field" style="grid-column:span 2"><label>Job description — pasted verbatim</label>
-        <textarea id="f_jd" class="input" style="min-height:220px;font-size:13px;line-height:1.55" placeholder="Paste the full posting. The fit-score and tailor stages read this text directly."></textarea>
+  return `<div style="max-width:820px;margin:0 auto;padding:28px 20px 80px">
+    <div class="t-footnote">Manual entry</div>
+    <h1 class="t-title-1" style="margin:4px 0 6px">Add a Role</h1>
+    <div class="t-callout" style="color:var(--label-2);max-width:68ch;line-height:20px">Paste a posting you found on a careers page or by referral. It skips ingest and extract, lands in the jobs table with source = manual, and gets fit-scored like everything else.</div>
+    <div class="card" style="padding:20px 24px;margin-top:20px">
+      <div class="form-grid">
+        ${F.map(f => `<div class="field"><label for="f_${f.k}">${f.label}</label><input id="f_${f.k}" class="input" placeholder="${f.ph}"></div>`).join("")}
+        <div class="field span-2"><label for="f_jd">Job description — pasted verbatim</label>
+          <textarea id="f_jd" class="input" style="min-height:220px;font-size:13px;line-height:1.55" placeholder="Paste the full posting. The fit-score and tailor stages read this text directly."></textarea>
+        </div>
       </div>
     </div>
-    <hr class="hr">
-    <div style="display:flex;align-items:center;gap:12px">
-      <button class="btn btn-primary" onclick="saveNewJob()">Save & fit-score</button>
-      <button class="btn btn-secondary" onclick="go('board')">Cancel</button>
-      <span style="font-size:12px;color:var(--color-neutral-700);margin-left:auto">source = manual · one fit-score LLM call</span>
+    <div style="display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:16px">
+      <span class="t-footnote">source = manual · one fit-score LLM call</span>
+      <button class="btn btn-secondary" style="margin-left:auto" onclick="go('board')">Cancel</button>
+      <button class="btn btn-primary" onclick="saveNewJob()">Save and Score</button>
     </div>
   </div>`;
 }
@@ -544,57 +570,53 @@ const SETUP_TABS = [
 function setupTab(t) { APP.setupTab = t; render(); }
 
 function paneHead(title, blurb) {
-  return `<div style="font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--color-accent)">Setup</div>
-    <h2 style="margin:6px 0 4px">${esc(title)}</h2>
-    <div style="font-size:13.5px;color:var(--color-neutral-800);max-width:75ch">${blurb}</div>
-    <hr class="hr">`;
+  return `<h1 class="t-title-1" style="margin:0 0 6px">${esc(title)}</h1>
+    <div class="t-callout" style="color:var(--label-2);max-width:72ch;line-height:20px;margin-bottom:20px">${blurb}</div>`;
 }
 
 // Which "needs" flag lights the dot on each tab.
 const TAB_NEEDS = { key: ["key"], profile: ["profile", "fact_bank"], prefs: [], rubric: [], sources: ["sources"] };
 
 function viewSetup() {
-  if (!APP.setup) return `<div style="padding:40px 20px;color:var(--color-neutral-700)">Loading settings…</div>`;
+  if (!APP.setup) return `<div style="padding:40px 20px;color:var(--label-2)">Loading settings…</div>`;
   const needs = APP.setup.needs;
-  const dot = `<span style="width:6px;height:6px;background:var(--color-accent);display:inline-block;margin-left:7px;vertical-align:middle"></span>`;
-
-  const tabs = `<div style="display:flex;gap:2px;padding:0 20px;border-bottom:2px solid var(--color-divider);flex-wrap:wrap">
-    ${SETUP_TABS.map(([k, label]) => `<button class="btn" style="border:0;border-bottom:3px solid ${APP.setupTab === k ? "var(--color-accent)" : "transparent"};border-radius:0;font-size:13px;padding:12px 14px;font-weight:${APP.setupTab === k ? "700" : "400"}" onclick="setupTab('${k}')">${esc(label)}${TAB_NEEDS[k].some(n => needs[n]) ? dot : ""}</button>`).join("")}
-  </div>`;
-
+  const nav = `<nav class="sidebar" aria-label="Setup sections">
+    ${SETUP_TABS.map(([k, label]) => `<button class="sidebar-item${APP.setupTab === k ? " on" : ""}" ${APP.setupTab === k ? 'aria-current="page"' : ""} onclick="setupTab('${k}')">${esc(label)}${TAB_NEEDS[k].some(n => needs[n]) ? `<span class="dot" aria-label="needs attention"></span>` : ""}</button>`).join("")}
+  </nav>`;
   const panes = { key: paneKey, profile: paneProfile, prefs: panePrefs, rubric: paneRubric, sources: paneSources };
-  return tabs + `<div style="max-width:1000px;padding:26px 20px 90px">${panes[APP.setupTab]()}</div>`;
+  return `<div class="setup">${nav}<div style="min-width:0">${panes[APP.setupTab]()}</div></div>`;
 }
 
 // --- pane: API key ---
 function paneKey() {
   const k = APP.setup.key;
   const status = k.configured
-    ? `<span class="tag tag-outline">configured</span> <span style="font-family:monospace;font-size:12.5px">${esc(k.masked)}</span>
-       <span style="font-size:12px;color:var(--color-neutral-700)">from ${k.source === "env-file" ? ".env" : "an environment variable"}</span>`
-    : `<span class="tag tag-accent">not set</span>`;
+    ? `<span class="tag tag-success">Configured</span> <code>${esc(k.masked)}</code>
+       <span class="t-footnote">from ${k.source === "env-file" ? ".env" : "an environment variable"}</span>`
+    : `<span class="tag tag-warning">Not set</span>`;
   // When the live key comes from a real environment variable, writing .env will
   // not change what the app uses (load_dotenv never overrides one). Saying so
   // beats letting someone save repeatedly and wonder why nothing changes.
   const envWarning = k.source === "environment"
-    ? `<div style="margin-top:10px;padding:10px 12px;background:var(--color-neutral-100);font-size:12.5px;border-left:3px solid var(--color-accent)">
+    ? `<div class="note note-warning" style="margin-bottom:16px">
          The key in use comes from an environment variable, which takes priority over <code>.env</code>.
          Saving here writes <code>.env</code>, but the environment variable will keep winning until it is unset.
        </div>` : "";
-  return paneHead("DeepSeek API key",
+  return paneHead("DeepSeek API Key",
     `Every stage calls one provider. The key is written to <code>.env</code> in the project root, which is gitignored, so it never enters the repo. A real environment variable still takes priority.`)
-    + `<div style="margin-bottom:16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">${status}</div>
+    + `<div class="card" style="padding:20px 24px">
+    <div style="margin-bottom:16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">${status}</div>
     ${envWarning}
-    <div class="field" style="max-width:520px;margin-top:16px"><label>API key</label>
+    <div class="field" style="max-width:520px"><label for="s_key">API key</label>
       <input id="s_key" class="input" type="password" placeholder="sk-…" autocomplete="off">
     </div>
-    <div style="font-size:12px;color:var(--color-neutral-700);margin-top:6px">Get one at <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">platform.deepseek.com/api_keys</a></div>
+    <div class="t-footnote" style="margin-top:6px">Get one at <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">platform.deepseek.com/api_keys</a></div>
     <hr class="hr">
-    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-      <button class="btn btn-primary" onclick="saveKey()">Save key</button>
-      <button class="btn btn-secondary" onclick="testKey()" ${k.configured ? "" : "disabled"}>Test key</button>
-      <span id="keyresult" style="font-size:12.5px;color:var(--color-neutral-700)"></span>
-    </div>`;
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <button class="btn btn-primary" onclick="saveKey()">Save Key</button>
+      <button class="btn btn-secondary" onclick="testKey()" ${k.configured ? "" : "disabled"}>Test Key</button>
+      <span id="keyresult" class="t-subhead" role="status" style="color:var(--label-2)"></span>
+    </div></div>`;
 }
 
 async function saveKey() {
@@ -611,7 +633,7 @@ async function testKey() {
   try {
     const r = await api("/api/settings/key/test", { method: "POST" });
     el.textContent = r.ok ? `✓ key works — model replied "${r.reply}"` : `✗ ${r.error}`;
-    el.style.color = r.ok ? "var(--color-accent)" : "var(--color-neutral-800)";
+    el.style.color = r.ok ? "var(--green)" : "var(--red)";
   } catch (e) { el.textContent = "✗ request failed"; }
 }
 
@@ -620,28 +642,30 @@ const DOC_FIELD = { profile: "s_profile", factbank: "s_factbank" };
 
 function paneProfile() {
   const p = APP.setup.profile, f = APP.setup.fact_bank;
-  const flag = (d) => !d.exists ? `<span class="tag tag-accent">missing</span>`
-    : d.is_example ? `<span class="tag tag-accent">still the example</span>`
-    : `<span class="tag tag-outline">yours</span>`;
-  return paneHead("Profile and fact bank",
+  const flag = (d) => !d.exists ? `<span class="tag tag-warning">Missing</span>`
+    : d.is_example ? `<span class="tag tag-warning">Still the example</span>`
+    : `<span class="tag tag-success">Yours</span>`;
+  return paneHead("Profile and Fact Bank",
     `Two files, two jobs. The <strong>profile</strong> is what fit scoring judges you against. The <strong>fact bank</strong> is the only source the resume writer may draw on, and the grounding check rejects any claim that is not in it, so keep it truthful and specific.`)
-    + `<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px"><h3 style="margin:0;font-size:15px">Profile</h3>${flag(p)}
-       <button class="btn btn-secondary" style="margin-left:auto;font-size:12px;padding:5px 10px" onclick="loadDoc('profile')">Reload</button></div>
-    <textarea id="s_profile" class="input" style="min-height:200px;font-size:13px;line-height:1.55" placeholder="Loading…"></textarea>
-    <div style="margin-top:10px"><button class="btn btn-primary" onclick="saveDoc('profile')">Save profile</button></div>
-    <hr class="hr">
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px"><h3 style="margin:0;font-size:15px">Fact bank</h3>${flag(f)}
-       <button class="btn btn-secondary" style="margin-left:auto;font-size:12px;padding:5px 10px" onclick="loadDoc('factbank')">Reload</button></div>
-    <div style="padding:12px;background:var(--color-neutral-100);margin-bottom:12px">
-      <div style="font-size:13px;font-weight:700;margin-bottom:4px">Build it from a resume you already have</div>
-      <div style="font-size:12.5px;color:var(--color-neutral-800);margin-bottom:10px">Upload a <code>.docx</code> or <code>.pdf</code>. It is read, turned into a fact bank, and shown below <strong>for you to review</strong>. Nothing is saved until you press Save. Anything the resume was vague about comes back marked <code>(verify)</code>.</div>
-      <button class="btn btn-secondary" onclick="pickFactBank()" ${APP.setupBusy ? "disabled" : ""}>${APP.setupBusy === "extract" ? "Reading resume…" : "Upload a resume"}</button>
+    + `<div class="card" style="padding:20px 24px">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px"><h2 class="t-title-3" style="margin:0">Profile</h2>${flag(p)}
+       <button class="btn btn-secondary btn-sm" style="margin-left:auto" onclick="loadDoc('profile')">Reload</button></div>
+    <textarea id="s_profile" class="input" aria-label="Profile" style="min-height:200px;font-size:13px;line-height:1.55" placeholder="Loading…"></textarea>
+    <div style="margin-top:10px"><button class="btn btn-primary" onclick="saveDoc('profile')">Save Profile</button></div>
     </div>
-    <textarea id="s_factbank" class="input" style="min-height:280px;font-size:13px;line-height:1.55" placeholder="Loading…"></textarea>
+    <div class="card" style="padding:20px 24px;margin-top:16px">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px"><h2 class="t-title-3" style="margin:0">Fact Bank</h2>${flag(f)}
+       <button class="btn btn-secondary btn-sm" style="margin-left:auto" onclick="loadDoc('factbank')">Reload</button></div>
+    <div class="note" style="margin-bottom:12px">
+      <div class="t-headline" style="margin-bottom:4px">Build it from a resume you already have</div>
+      <div style="margin-bottom:10px">Upload a <code>.docx</code> or <code>.pdf</code>. It is read, turned into a fact bank, and shown below <strong>for you to review</strong>. Nothing is saved until you press Save. Anything the resume was vague about comes back marked <code>(verify)</code>.</div>
+      <button class="btn btn-secondary btn-sm" onclick="pickFactBank()" ${APP.setupBusy ? "disabled" : ""}>${APP.setupBusy === "extract" ? "Reading Resume…" : "Upload a Resume"}</button>
+    </div>
+    <textarea id="s_factbank" class="input" aria-label="Fact bank" style="min-height:280px;font-size:13px;line-height:1.55" placeholder="Loading…"></textarea>
     <div style="margin-top:10px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-      <button class="btn btn-primary" onclick="saveDoc('factbank')">Save fact bank</button>
-      <span style="font-size:12px;color:var(--color-neutral-700)">Review every line before saving. The grounding check treats this as ground truth.</span>
-    </div>`;
+      <button class="btn btn-primary" onclick="saveDoc('factbank')">Save Fact Bank</button>
+      <span class="t-footnote">Review every line before saving. The grounding check treats this as ground truth.</span>
+    </div></div>`;
 }
 
 async function loadDoc(which) {
@@ -718,23 +742,22 @@ function panePrefs() {
     ["tracks", "Tracks to classify into", "ml-engineer, data-scientist, data-analyst"],
   ];
   const remote = ["any", "remote", "hybrid", "onsite"];
-  return paneHead("What an ideal job looks like",
+  return paneHead("What an Ideal Job Looks Like",
     `These go into the fit-scoring prompt. They used to be one hardcoded line reading "location (Sydney/remote-AU)", so anyone not in Sydney was quietly mis-scored. Comma-separate each list; leave a field empty to drop it from the prompt entirely.`)
-    + `<div style="display:grid;grid-template-columns:1fr 1fr;gap:18px 24px">
-      ${F.map(([k, label, ph]) => `<div class="field"><label>${esc(label)}</label>
+    + `<div class="card" style="padding:20px 24px"><div class="form-grid">
+      ${F.map(([k, label, ph]) => `<div class="field"><label for="p_${k}">${esc(label)}</label>
         <input id="p_${k}" class="input" placeholder="${esc(ph)}" value="${esc((p[k] || []).join(", "))}"></div>`).join("")}
-      <div class="field"><label>Salary floor</label>
+      <div class="field"><label for="p_salary_floor">Salary floor</label>
         <input id="p_salary_floor" class="input" type="number" min="0" placeholder="110000" value="${p.salary_floor ?? ""}"></div>
-      <div class="field"><label>Currency</label>
+      <div class="field"><label for="p_salary_currency">Currency</label>
         <input id="p_salary_currency" class="input" placeholder="AUD" value="${esc(p.salary_currency || "AUD")}"></div>
-      <div class="field" style="grid-column:span 2"><label>Work arrangement</label>
-        <div class="seg">${remote.map(r => `<label class="seg-opt"><input type="radio" name="rp" value="${r}" ${p.remote_policy === r ? "checked" : ""}><span>${r}</span></label>`).join("")}</div>
+      <div class="field span-2"><label>Work arrangement</label>
+        <div class="seg" role="radiogroup" aria-label="Work arrangement">${remote.map(r => `<label class="seg-opt"><input type="radio" name="rp" value="${r}" ${p.remote_policy === r ? "checked" : ""}><span>${cap(r)}</span></label>`).join("")}</div>
       </div>
-    </div>
-    <hr class="hr">
-    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-      <button class="btn btn-primary" onclick="savePrefs()">Save preferences</button>
-      <span style="font-size:12px;color:var(--color-neutral-700);margin-left:auto">Applies to new scores. Use Rescore under Fit criteria to re-apply to the board.</span>
+    </div></div>
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px">
+      <button class="btn btn-primary" onclick="savePrefs()">Save Preferences</button>
+      <span class="t-footnote" style="margin-left:auto">Applies to new scores. Use Rescore Board under Fit criteria to re-apply.</span>
     </div>`;
 }
 
@@ -756,37 +779,35 @@ async function savePrefs() {
 // --- pane: fit criteria ---
 function paneRubric() {
   const r = APP.setup.rubric;
-  return paneHead("How fit is judged",
+  return paneHead("How Fit Is Judged",
     `Weights are normalised and written into the scoring prompt as percentages. The bands are calibration anchors: they are what keeps a 70 meaning roughly the same thing across different roles. The board colours jobs by these thresholds too.`)
-    + `<h3 style="margin:0 0 10px;font-size:15px">Weights</h3>
-    <div id="weights">${r.dimensions.map(d => `
-      <div style="display:flex;align-items:center;gap:14px;padding:9px 0;border-bottom:1px solid var(--color-divider)">
-        <span style="flex:0 0 220px;font-size:13.5px">${esc(d.label)}</span>
+    + `<div class="section-header" style="margin:0 4px 6px">Weights</div>
+    <div class="group" id="weights">${r.dimensions.map(d => `
+      <div class="row">
+        <span class="t-callout" style="flex:0 0 220px">${esc(d.label)}</span>
         <input type="range" min="0" max="100" value="${d.weight}" data-key="${esc(d.key)}" data-label="${esc(d.label)}"
-               class="wslider" style="flex:1;accent-color:var(--color-accent)" oninput="syncWeights()">
-        <span class="wpct" style="flex:0 0 70px;text-align:right;font-size:12.5px;color:var(--color-neutral-700)"></span>
+               aria-label="${esc(d.label)} weight" class="wslider" style="flex:1" oninput="syncWeights()">
+        <span class="wpct t-subhead num" style="flex:0 0 64px;text-align:right;color:var(--label-2)"></span>
       </div>`).join("")}
     </div>
-    <div style="font-size:12px;color:var(--color-neutral-700);margin-top:8px">Set a weight to 0 to drop that factor from the prompt entirely.</div>
-    <hr class="hr">
-    <h3 style="margin:0 0 10px;font-size:15px">Score bands</h3>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:18px 24px">
-      <div class="field"><label>Strong match — at or above</label><input id="r_strong" class="input" type="number" min="1" max="100" value="${r.strong_min}"></div>
-      <div class="field"><label>Worth considering — at or above</label><input id="r_possible" class="input" type="number" min="0" max="99" value="${r.possible_min}"></div>
-      <div class="field" style="grid-column:span 2"><label>What those bands mean to you (optional)</label>
+    <div class="t-footnote" style="margin:6px 4px 0">Set a weight to 0 to drop that factor from the prompt entirely.</div>
+    <div class="section-header" style="margin:24px 4px 6px">Score bands</div>
+    <div class="card" style="padding:20px 24px"><div class="form-grid">
+      <div class="field"><label for="r_strong">Strong match — at or above</label><input id="r_strong" class="input" type="number" min="1" max="100" value="${r.strong_min}"></div>
+      <div class="field"><label for="r_possible">Worth considering — at or above</label><input id="r_possible" class="input" type="number" min="0" max="99" value="${r.possible_min}"></div>
+      <div class="field span-2"><label for="r_notes">What those bands mean to you (optional)</label>
         <textarea id="r_notes" class="input" style="min-height:70px;font-size:13px">${esc(r.band_notes)}</textarea></div>
-      <div class="field" style="grid-column:span 2"><label>Additional criteria — free text, appended to the prompt</label>
+      <div class="field span-2"><label for="r_extra">Additional criteria — free text, appended to the prompt</label>
         <textarea id="r_extra" class="input" style="min-height:90px;font-size:13px" placeholder="e.g. Prefer teams that ship models to production. Penalise pure consultancies.">${esc(r.extra_criteria)}</textarea></div>
+    </div></div>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:16px">
+      <button class="btn btn-primary" onclick="saveRubric()">Save Criteria</button>
+      <button class="btn btn-secondary" onclick="previewRubric()">Preview Prompt</button>
+      <button class="btn btn-secondary" onclick="resetRubric()">Reset to Defaults</button>
+      <span id="rescoreline" class="t-subhead" role="status" style="color:var(--label-2);margin-left:auto">${APP.rescoring ? esc(APP.rescoreMsg) : ""}</span>
+      <button class="btn btn-secondary" onclick="runRescore()" ${APP.rescoring ? "disabled" : ""}>${APP.rescoring ? "Rescoring…" : "Rescore Board"}</button>
     </div>
-    <hr class="hr">
-    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-      <button class="btn btn-primary" onclick="saveRubric()">Save criteria</button>
-      <button class="btn btn-secondary" onclick="previewRubric()">Preview the prompt</button>
-      <button class="btn btn-secondary" onclick="resetRubric()">Reset to defaults</button>
-      <span id="rescoreline" style="font-size:12.5px;color:var(--color-neutral-700);margin-left:auto">${APP.rescoring ? "▸ " + esc(APP.rescoreMsg) : ""}</span>
-      <button class="btn btn-secondary" onclick="runRescore()" ${APP.rescoring ? "disabled" : ""}>${APP.rescoring ? "Rescoring…" : "Rescore the board"}</button>
-    </div>
-    <pre id="rubricpreview" style="display:none;margin-top:18px;padding:14px;background:var(--color-neutral-100);font-size:12px;line-height:1.5;white-space:pre-wrap;max-height:420px;overflow:auto"></pre>`;
+    <pre id="rubricpreview" style="display:none;margin-top:18px;padding:14px 16px;background:var(--fill);border-radius:var(--radius-md);font-size:12px;line-height:1.5;white-space:pre-wrap;max-height:420px;overflow:auto"></pre>`;
 }
 
 // Live percentages without a re-render — a full render() here would drop the
@@ -844,7 +865,7 @@ async function runRescore() {
   APP.rescoring = true; APP.rescoreMsg = "starting…"; render();
   poll("/api/jobs/rescore/status", s => {
     APP.rescoreMsg = `${s.scored}/${s.total} ${s.message || ""}`;
-    const line = $("rescoreline"); if (line) line.textContent = "▸ " + APP.rescoreMsg;
+    const line = $("rescoreline"); if (line) line.textContent = APP.rescoreMsg;
   }, s => {
     APP.rescoring = false;
     toast(s.error ? `Rescore failed: ${s.error}` : `Rescored ${s.scored} job${s.scored === 1 ? "" : "s"}.`);
@@ -868,72 +889,73 @@ function paneSources() {
   const found = APP.scan.senders;
   const gmail = APP.setup.gmail_ready;
 
-  const savedRows = saved.length ? saved.map((s, i) => `
-    <div style="display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--color-divider)">
-      <input type="checkbox" class="srcbox" data-value="${esc(s.value)}" data-label="${esc(s.label)}" data-origin="${esc(s.origin)}" ${s.enabled ? "checked" : ""} style="accent-color:var(--color-accent)">
-      <span style="font-size:13.5px">${esc(s.value)}</span>
-      ${s.label ? `<span style="font-size:12px;color:var(--color-neutral-700)">${esc(s.label)}</span>` : ""}
+  const savedRows = saved.length ? `<div class="group">${saved.map((s, i) => `
+    <label class="row" style="cursor:pointer">
+      <input type="checkbox" class="srcbox" data-value="${esc(s.value)}" data-label="${esc(s.label)}" data-origin="${esc(s.origin)}" ${s.enabled ? "checked" : ""}>
+      <span class="t-callout">${esc(s.value)}</span>
+      ${s.label ? `<span class="t-footnote">${esc(s.label)}</span>` : ""}
       <span class="tag tag-neutral" style="margin-left:auto">${esc(s.origin)}</span>
-      <button class="btn btn-ghost" style="font-size:16px;line-height:1;padding:2px 8px" onclick="dropSource(${i})" title="remove">×</button>
-    </div>`).join("")
-    : `<div style="font-size:13px;color:var(--color-neutral-700);padding:8px 0">
+      <button class="btn btn-icon" aria-label="Remove ${esc(s.value)}" title="Remove" onclick="event.preventDefault();dropSource(${i})">✕</button>
+    </label>`).join("")}</div>`
+    : `<div class="note">
          Nothing configured, so ingest uses the built-in list:
-         <span style="font-size:12px">${(APP.setup.effective_sources || []).map(v => esc(v)).join(", ")}</span>
+         <span class="t-footnote">${(APP.setup.effective_sources || []).map(v => esc(v)).join(", ")}</span>
        </div>`;
 
   const likely = found.filter(f => f.confidence !== "unknown");
   const shown = APP.scan.show === "all" ? found : likely;
   const scanRows = found.length ? `
-    <div style="display:flex;align-items:center;gap:12px;margin:16px 0 6px;flex-wrap:wrap">
-      <strong style="font-size:13.5px">${found.length} senders found</strong>
-      <span style="font-size:12.5px;color:var(--color-neutral-700)">${likely.length} look like job alerts</span>
-      <button class="btn btn-secondary" style="font-size:12px;padding:5px 10px;margin-left:auto" onclick="APP.scan.show='${APP.scan.show === "all" ? "likely" : "all"}';render()">
-        ${APP.scan.show === "all" ? "Show likely only" : `Show all ${found.length}`}
+    <div style="display:flex;align-items:center;gap:12px;margin:16px 0 8px;flex-wrap:wrap">
+      <span class="t-headline">${found.length} senders found</span>
+      <span class="t-footnote">${likely.length} look like job alerts</span>
+      <button class="btn btn-secondary btn-sm" style="margin-left:auto" onclick="APP.scan.show='${APP.scan.show === "all" ? "likely" : "all"}';render()">
+        ${APP.scan.show === "all" ? "Show Likely Only" : `Show All ${found.length}`}
       </button>
     </div>
-    ${shown.length ? shown.map(f => `
-      <div style="display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--color-divider);${f.already_added ? "opacity:.5" : ""}">
+    ${shown.length ? `<div class="group" style="box-shadow:none;border:0.5px solid var(--separator)">${shown.map(f => `
+      <label class="row" style="flex-wrap:wrap;cursor:pointer;${f.already_added ? "opacity:.5" : ""}">
         <input type="checkbox" class="scanbox" data-value="${esc(f.domain)}" data-label="${esc(f.display_name)}"
-               ${f.confidence !== "unknown" && !f.already_added ? "checked" : ""} ${f.already_added ? "disabled" : ""} style="accent-color:var(--color-accent)">
-        <span style="font-size:13.5px">${esc(f.domain)}</span>
-        <span style="font-size:12px;color:var(--color-neutral-700)">${esc(f.display_name)} · ${f.count} email${f.count === 1 ? "" : "s"}</span>
-        ${f.already_added ? `<span class="tag tag-neutral" style="margin-left:auto">already added</span>`
-          : f.confidence === "heuristic" ? `<span class="tag tag-outline" style="margin-left:auto">job board</span>`
-          : f.confidence === "llm" ? `<span class="tag tag-accent" style="margin-left:auto">suggested</span>`
-          : `<span class="tag tag-neutral" style="margin-left:auto">unknown</span>`}
-      </div>
-      ${f.sample_subjects.length ? `<div style="font-size:11.5px;color:var(--color-neutral-600);padding:0 0 6px 32px">${f.sample_subjects.map(s => esc(s)).join(" · ")}</div>` : ""}
-    `).join("") : `<div style="font-size:13px;color:var(--color-neutral-700);padding:8px 0">None of the senders looked like job alerts. Try "Show all", or add one by hand below.</div>`}
-    <div style="margin-top:12px"><button class="btn btn-primary" onclick="addScanned()">Add ticked senders</button></div>` : "";
+               ${f.confidence !== "unknown" && !f.already_added ? "checked" : ""} ${f.already_added ? "disabled" : ""}>
+        <span class="t-callout">${esc(f.domain)}</span>
+        <span class="t-footnote">${esc(f.display_name)} · ${f.count} email${f.count === 1 ? "" : "s"}</span>
+        ${f.already_added ? `<span class="tag tag-neutral" style="margin-left:auto">Already added</span>`
+          : f.confidence === "heuristic" ? `<span class="tag tag-accent" style="margin-left:auto">Job board</span>`
+          : f.confidence === "llm" ? `<span class="tag tag-outline" style="margin-left:auto">Suggested</span>`
+          : `<span class="tag tag-neutral" style="margin-left:auto">Unknown</span>`}
+        ${f.sample_subjects.length ? `<div class="t-footnote" style="flex-basis:100%;padding-left:28px">${f.sample_subjects.map(s => esc(s)).join(" · ")}</div>` : ""}
+      </label>`).join("")}</div>` : `<div class="note">None of the senders looked like job alerts. Try Show All, or add one by hand below.</div>`}
+    <div style="margin-top:12px"><button class="btn btn-primary" onclick="addScanned()">Add Ticked Senders</button></div>` : "";
 
-  return paneHead("Which emails to scrape",
+  return paneHead("Which Emails to Scrape",
     `Ingest reads job alerts from Gmail. Scan your inbox to find the senders automatically, or add one by hand. ${saved.length ? "" : "<strong>Nothing is configured yet, so ingest is using the built-in job-board list.</strong>"}`)
-    + `<h3 style="margin:0 0 8px;font-size:15px">Scan your inbox</h3>
+    + `<div class="card" style="padding:20px 24px">
+    <h2 class="t-title-3" style="margin:0 0 10px">Scan Your Inbox</h2>
     ${gmail ? `
-      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-        <span style="font-size:12.5px;color:var(--color-neutral-800)">Sweeps the last</span>
-        <div class="seg">${[30, 90, 180].map(d => `<label class="seg-opt"><input type="radio" name="sd" value="${d}" ${d === 90 ? "checked" : ""} ${APP.scan.running ? "disabled" : ""}><span>${d}d</span></label>`).join("")}</div>
-        <span style="font-size:12.5px;color:var(--color-neutral-800)">of your Updates tab.</span>
-        <button class="btn btn-secondary" style="margin-left:auto" onclick="runScan()" ${APP.scan.running ? "disabled" : ""}>${APP.scan.running ? "Scanning…" : "Scan inbox"}</button>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span class="t-subhead">Sweeps the last</span>
+        <div class="seg" role="radiogroup" aria-label="Scan window">${[30, 90, 180].map(d => `<label class="seg-opt"><input type="radio" name="sd" value="${d}" ${d === 90 ? "checked" : ""} ${APP.scan.running ? "disabled" : ""}><span>${d}d</span></label>`).join("")}</div>
+        <span class="t-subhead">of your Updates tab.</span>
+        <button class="btn btn-secondary btn-sm" style="margin-left:auto" onclick="runScan()" ${APP.scan.running ? "disabled" : ""}>${APP.scan.running ? "Scanning…" : "Scan Inbox"}</button>
       </div>
-      <div id="scanline" style="font-size:12.5px;color:var(--color-neutral-700);margin-top:8px">${APP.scan.running ? "▸ " + esc(APP.scan.msg) : "Reads only sender and subject headers, never message bodies. A wide window takes a while."}</div>`
-    : `<div style="padding:12px;background:var(--color-neutral-100);font-size:13px">
+      <div id="scanline" class="t-footnote" role="status" style="margin-top:8px">${APP.scan.running ? esc(APP.scan.msg) : "Reads only sender and subject headers, never message bodies. A wide window takes a while."}</div>`
+    : `<div class="note note-warning">
          Gmail is not authorised yet. Run <code>python -m pipeline</code> once in your terminal to sign in — a browser fetch cannot complete Google's consent flow — then come back and scan.
        </div>`}
     ${scanRows}
-    <hr class="hr">
-    <h3 style="margin:0 0 8px;font-size:15px">Add one by hand</h3>
+    </div>
+    <div class="card" style="padding:20px 24px;margin-top:16px">
+    <h2 class="t-title-3" style="margin:0 0 10px">Add One by Hand</h2>
     <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
-      <div class="field" style="flex:1 1 300px;max-width:420px"><label>Address or domain</label>
+      <div class="field" style="flex:1 1 300px;max-width:420px"><label for="src_new">Address or domain</label>
         <input id="src_new" class="input" placeholder="jobs@company.com   or   seek.com.au" onkeydown="if(event.key==='Enter')addSource()"></div>
       <button class="btn btn-secondary" onclick="addSource()">Add</button>
     </div>
-    <hr class="hr">
-    <h3 style="margin:0 0 8px;font-size:15px">Senders being scraped</h3>
+    </div>
+    <div class="section-header" style="margin:24px 4px 6px">Senders being scraped</div>
     ${savedRows}
     <div style="margin-top:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-      <button class="btn btn-primary" onclick="saveSources()">Save sources</button>
-      <span style="font-size:12px;color:var(--color-neutral-700)">Unticking keeps a sender in the list but excludes it from the Gmail query.</span>
+      <button class="btn btn-primary" onclick="saveSources()">Save Sources</button>
+      <span class="t-footnote">Unticking keeps a sender in the list but excludes it from the Gmail query.</span>
     </div>`;
 }
 
@@ -993,7 +1015,7 @@ async function runScan() {
   APP.scan.running = true; APP.scan.msg = "starting…"; APP.scan.senders = []; render();
   poll("/api/settings/senders/scan/status", s => {
     APP.scan.msg = s.message || `scanned ${s.scanned || 0}…`;
-    const line = $("scanline"); if (line) line.textContent = "▸ " + APP.scan.msg;
+    const line = $("scanline"); if (line) line.textContent = APP.scan.msg;
   }, s => {
     APP.scan.running = false;
     APP.scan.senders = s.senders || [];
