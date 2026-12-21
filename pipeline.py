@@ -89,7 +89,7 @@ def run(days: int = 7, progress: dict | None = None) -> dict:
         progress.update(scored=scored, skipped=skipped, message="done")
     print(f"\nRun complete. {scored} scored, {skipped} skipped, "
           f"{already_seen} emails already processed.")
-    print("Open the app: run_app.bat   (or: python run_app.py)")
+    print("Open the app: python run_app.py")
     return {"scored": scored, "skipped": skipped, "already_seen": already_seen,
             "archived": archived}
 

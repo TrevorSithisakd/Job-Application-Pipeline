@@ -11,6 +11,50 @@ never leave it — none of that is in this repository (see [Privacy](#privacy)).
 
 ---
 
+## Quick start (the Windows app)
+
+If someone sent you `JobPipeline-win64.zip`, this is all you need. No Python,
+no terminal.
+
+1. **Before you start**, send the person who gave you the app the Gmail address
+   you will use. Google only lets addresses they have added sign in.
+2. **Unzip** the file anywhere (Desktop is fine) and open the `JobPipeline`
+   folder.
+3. **Double-click `JobPipeline.exe`.** Windows may say *"Windows protected your
+   PC"* because the app isn't signed. Click **More info**, then **Run anyway**.
+   Your browser opens on the setup screen.
+4. **Follow the setup steps.** Four are required:
+   - **AI provider:** the app uses an AI service to read and score jobs. The
+     default is DeepSeek: create an account at
+     [platform.deepseek.com](https://platform.deepseek.com), add a few dollars of
+     credit, make a key under *API keys*, and paste it in. Then press
+     **Save Models and Test**.
+   - **Gmail:** press **Connect Gmail…** and sign in. Google warns that the app
+     *"hasn't been verified"*. Click **Continue**: the app only asks to read
+     mail, never to send or delete it. You will need to reconnect about once a
+     week; a banner tells you when.
+   - **Profile and fact bank:** upload your current resume to build the fact
+     bank, check every line, and save. Replace the example profile with a few
+     lines about you and what you want.
+   - The last three steps (ideal job, fit criteria, email sources) are optional.
+5. **Use the board.** Press **Run Pipeline** to pull the last few days of job
+   alerts. Open a role to paste the full job description and press **Tailor
+   Resume**. Ctrl-click or Shift-click roles to select several, then archive,
+   delete or move them together. Archived roles stay under **Archived** until
+   you restore or delete them.
+
+**Closing it:** close the browser tab, or press **Quit…**. The app stops by
+itself when no tab is open. Double-click the exe again to come back.
+
+**Your data** (your roles, resumes, key and Gmail sign-in) is stored in
+`%APPDATA%\JobPipeline` on your computer only. Deleting the app folder doesn't
+remove it, and a newer version of the app picks it up again.
+
+**If something goes wrong,** send the file `%APPDATA%\JobPipeline\logs\app.log`
+to whoever gave you the app.
+
+---
+
 ## What it does
 
 - **Ingest** job-alert emails from Gmail (LinkedIn / SEEK / Indeed / Greenhouse).
@@ -27,8 +71,9 @@ never leave it — none of that is in this repository (see [Privacy](#privacy)).
   (Calibri, navy headings), auto-tightened to fill exactly one page.
 - **Track** it all in a local web app: a status board (drag between
   interested → applied → interviewing → offer → rejected), a table, a job detail
-  view, manual role entry, uploading an existing resume, quick job delete, and a
-  "run ingest" button.
+  view, manual role entry, uploading an existing resume, multi-select with bulk
+  archive / delete / move, an Archived view with restore, auto-archiving of
+  roles left in Rejected (20 days by default), and a "run ingest" button.
 - **Configure** all of it from a **Setup** page in the browser — API key, your
   profile and fact bank (buildable from a resume you already have), what an ideal
   role looks like, how fit is scored, and which senders to scrape. No file
@@ -176,8 +221,10 @@ exits instead — see below.) From there you can:
 - review the resume **preview** and the **grounding** report, **Approve**, and
   **Download .docx**;
 - **Upload** an existing `.docx`/`.pdf` resume to a role (kept as an "uploaded" version);
-- **Add a role manually**, **quick-delete** a role (× on any card/row), or
-  **run ingest** for a chosen window right from the toolbar;
+- **Add a role manually**, **archive** a role (× on any card/row, with Undo),
+  select several (Ctrl/Cmd-click, Shift-click, or *Select All* on a column) to
+  **archive, delete or move them together**, or **run ingest** for a chosen
+  window right from the toolbar;
 - open **Settings** to change your key, Gmail connection, profile, fact bank,
   ideal-job preferences, scoring criteria, or email sources — all without restarting.
 
