@@ -1,0 +1,50 @@
+# Runs on every pull request and every push to main: the tests on Linux, and a
+# real Windows build that is launched and smoke-tested, so a change that breaks
+# the packaged app fails here instead of on someone's PC.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Keep Python's console output UTF-8 on the Windows runner.
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[dev]"
+      - run: python -m pytest -q
+
+  windows-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[dev]"
+      - run: python -m pytest -q
+      # No credentials.json here: the build works without one (Connect Gmail
+      # then says the build has no Google client). Releases add it from a secret.
+      - run: python scripts/build_exe.py
+      - name: Launch and smoke-test the built app
+        run: python scripts/smoke_exe.py
+      # A test build you can download from the run's Summary page.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JobPipeline-win64-test-build
+          path: JobPipeline-win64.zip
+          retention-days: 7

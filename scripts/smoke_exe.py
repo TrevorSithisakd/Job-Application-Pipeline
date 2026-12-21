@@ -12,7 +12,11 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+# Smoke-test the built Windows app in a clean, isolated environment:
+#     python scripts/smoke_exe.py           # offline checks
+#     python scripts/smoke_exe.py --live    # also tailors one real resume
 ROOT = Path(__file__).resolve().parent.parent          # the checkout
+sys.path.insert(0, str(ROOT))                          # for `from jobpipe import lifecycle`
 BUILT_APP = ROOT / "dist" / "JobPipeline"
 BASE = "http://127.0.0.1:8000"
 LIVE_SEED_FILES = [".env", "token.json", "data/settings.json", "data/profile.md", "data/fact_bank.md"]

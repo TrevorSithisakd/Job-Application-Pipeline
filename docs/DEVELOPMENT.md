@@ -225,6 +225,7 @@ Gmail token, profile and fact bank into a temp folder and deletes it afterwards.
 | `scripts/jobpipe.spec`, `scripts/build_exe.py` | PyInstaller recipe and the build script |
 | `scripts/smoke_exe.py` | Tests the built exe in a clean environment (`--live` also tailors a real resume) |
 | `.github/workflows/` | CI on every push and pull request; release builds on version tags |
+| `scripts/release_notes.py` | Prints a version's CHANGELOG section as the release notes |
 | `tests/` | The test suite (offline; LLM calls are mocked) |
 
 ## Notes & limits
