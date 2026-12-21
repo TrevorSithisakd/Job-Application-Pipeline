@@ -1,10 +1,10 @@
-"""LOCAL WEB API over the pipeline. Replaces the Streamlit dashboard.
+"""LOCAL WEB API over the pipeline.
 
 FastAPI does two jobs: expose the pipeline as a JSON API under /api/*, and serve
 the static frontend (frontend/) at the root. The custom HTML/CSS/JS front end
 talks to these endpoints with fetch(); nothing here knows about presentation.
 
-Run it via the launcher (run_app.py / run_app.bat), or directly:
+Run it via the launcher (run_app.py), or directly:
     python -m uvicorn api:app --reload
 """
 from __future__ import annotations
@@ -27,7 +27,7 @@ import db
 import providers
 import seed
 import settings
-from paths import ROOT
+from paths import APP_DIR
 
 # Copy the example profile / fact bank into place on a fresh install, as a
 # template for Setup to show. A no-op once you have your own.
@@ -39,7 +39,7 @@ seed.ensure_files()
 
 import llm
 import pipeline
-from schemas import (AppSettings, ArchiveSettings, BulkJobAction, EmailSource,
+from schemas import (ArchiveSettings, BulkJobAction, EmailSource,
                      Job, JobPreferences, ScoringRubric, StatusUpdate)
 from stages import factbank, fitscore, ingest
 from stages.tailor import tailor_job
@@ -142,15 +142,6 @@ def update_status(job_id: int, payload: StatusUpdate) -> dict:
         raise HTTPException(404, "job not found")
     db.set_status(job_id, payload.status)
     return {"ok": True, "status": payload.status}
-
-
-@app.delete("/api/jobs/{job_id}")
-def remove_job(job_id: int) -> dict:
-    """Delete a job and its drafted resumes (rows + files)."""
-    if db.get_job_row(job_id) is None:
-        raise HTTPException(404, "job not found")
-    db.delete_job(job_id)
-    return {"ok": True}
 
 
 # --- Background jobs: started here, polled by the UI --------------------------
@@ -466,31 +457,6 @@ def google_callback(state: str = "", code: str = "", error: str = "") -> Redirec
     return RedirectResponse(f"/?gmail=ok#/{target}", 302)
 
 
-class KeyReq(BaseModel):
-    key: str
-
-
-@app.post("/api/settings/key")
-def set_key(payload: KeyReq) -> dict:
-    """Write the key to .env and drop llm.py's cached client."""
-    try:
-        settings.set_api_key(payload.key)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    return {"ok": True, **settings.api_key_status()}
-
-
-@app.post("/api/settings/key/test")
-def test_key() -> dict:
-    """One cheap round-trip against the configured key. Finding out here beats
-    finding out three stages into a tailor run."""
-    try:
-        reply = llm.smoke_test()
-    except Exception as e:
-        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
-    return {"ok": True, "reply": (reply or "").strip()[:80]}
-
-
 # --- AI provider (the "AI provider" pane) -------------------------------------
 # Minimal on purpose: save, list models, test. The "verified" flag that will gate
 # the wizard comes later; for now the pane just reports what the test found.
@@ -659,18 +625,6 @@ class SourcesReq(BaseModel):
     sources: list[EmailSource]
 
 
-@app.get("/api/settings/senders")
-def get_senders() -> dict:
-    s = settings.load()
-    return {
-        "sources": [e.model_dump() for e in s.email_sources],
-        "configured": s.sources_configured,
-        # What ingest would actually query right now, defaults included.
-        "effective": settings.sender_values(),
-        "defaults": [e.model_dump() for e in settings.default_sources()],
-    }
-
-
 @app.put("/api/settings/senders")
 def put_senders(payload: SourcesReq) -> dict:
     s = settings.set_sources(payload.sources)
@@ -770,4 +724,4 @@ class _FreshStatic(StaticFiles):
         return resp
 
 
-app.mount("/", _FreshStatic(directory=ROOT / "frontend", html=True), name="frontend")
+app.mount("/", _FreshStatic(directory=APP_DIR / "frontend", html=True), name="frontend")

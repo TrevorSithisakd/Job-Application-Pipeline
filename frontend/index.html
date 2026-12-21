@@ -219,7 +219,6 @@ function routeFromHash() {
 }
 window.addEventListener("hashchange", routeFromHash);
 
-function startWizard() { location.hash = "#/welcome"; APP.view = "welcome"; APP.wizStep = 0; render(); }
 
 // Settings drive the first-run banner and the board's score colours, so they are
 // fetched on boot, not only when the Setup pane is opened.

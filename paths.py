@@ -23,9 +23,6 @@ The frozen-vs-dev decision lives in `_resolve_data_dir`, a pure function that
 takes sys.frozen and the env vars as ARGUMENTS. Only the two lines below it
 read the real environment. That split is what makes the packaged behaviour
 testable from an ordinary `pytest` run, where nothing is frozen.
-
-LEARN: cwd vs module location; resource dir vs data dir; pushing
-environment-dependent decisions into pure functions so they can be tested.
 """
 from __future__ import annotations
 
@@ -40,10 +37,6 @@ APP_DIR = (
     if getattr(sys, "frozen", False)
     else Path(__file__).resolve().parent
 )
-
-# Kept as an alias: existing imports (`from paths import ROOT`) mean "next to
-# the code" — e.g. api.py mounting frontend/ — which is exactly APP_DIR.
-ROOT = APP_DIR
 
 
 def _resolve_data_dir(

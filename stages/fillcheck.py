@@ -1,35 +1,18 @@
-"""One-page fitting for rendered resumes (from "(C) HANDOFF-resume-docx-format.md").
+"""One-page fitting for rendered resumes.
 
 Two jobs:
-  1. MEASURE how tall a resume is — how many pages, how full page 1 is.
+  1. ESTIMATE how tall a resume is (pages, how full page 1 is). Pure Python, no
+     external tools: it predicts height from the same spec constants render.py
+     uses. Approximate (a few %) but instant and portable.
   2. FIT a draft to exactly one page by tightening spacing/font, then trimming.
-
-Measurement has three backends, tried in this order of accuracy:
-  - `estimate`  : pure Python, ZERO external deps. Predicts height from the same
-                  spec constants render.py uses. Approximate (±a few %) but instant
-                  and portable — this is what the fit loop uses each iteration.
-  - `word`      : docx2pdf drives an installed MS Word -> PDF (exact).
-  - `libreoffice`: `soffice --headless --convert-to pdf` (exact, cross-platform).
-
-So the fit loop runs anywhere on the estimator; Word/LibreOffice, if present, only
-upgrade the FINAL check from "estimated one page" to "verified one page".
-
-Run:  python -m stages.fillcheck <resume.docx>     # accurate check on a file
 """
 from __future__ import annotations
-import io
 import math
-import shutil
-import subprocess
-import sys
-import tempfile
-from pathlib import Path
 
 from schemas import ResumeDraft
 from stages import render as R
 from stages.render import Style
 
-TARGET_LOW, TARGET_HIGH = 93.0, 96.0
 PT_PER_IN = 72.0
 
 # --- Estimator calibration (tuned against a Word-rendered reference) ---------
@@ -101,71 +84,6 @@ def estimate_fill(draft: ResumeDraft, style: Style | None = None) -> dict:
     return {"pages": pages, "fill_pct": round(100 * total / H, 1), "backend": "estimate"}
 
 
-# --- Accurate backends (optional) -------------------------------------------
-
-def _find_soffice() -> str | None:
-    for name in ("soffice", "libreoffice"):
-        p = shutil.which(name)
-        if p:
-            return p
-    win = r"C:\Program Files\LibreOffice\program\soffice.exe"
-    return win if Path(win).exists() else None
-
-
-def accurate_backend() -> str | None:
-    """Which exact backend is available, if any."""
-    try:
-        import docx2pdf  # noqa: F401
-        return "word"
-    except Exception:
-        pass
-    return "libreoffice" if _find_soffice() else None
-
-
-def _convert_to_pdf(docx_path: Path, pdf_path: Path) -> str:
-    try:
-        from docx2pdf import convert
-        convert(str(docx_path), str(pdf_path))
-        if pdf_path.exists():
-            return "word"
-    except Exception:
-        pass
-    soffice = _find_soffice()
-    if soffice:
-        subprocess.run([soffice, "--headless", "--convert-to", "pdf", "--outdir",
-                        str(pdf_path.parent), str(docx_path)],
-                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        produced = pdf_path.parent / (docx_path.stem + ".pdf")
-        if produced.exists():
-            if produced != pdf_path:
-                produced.replace(pdf_path)
-            return "libreoffice"
-    raise RuntimeError("No docx->PDF converter: install MS Word + `docx2pdf`, or LibreOffice.")
-
-
-def check_fill(docx_path, dpi: int = 150) -> dict:
-    """EXACT {'pages', 'fill_pct'} by rendering the .docx to PDF. Needs Word or
-    LibreOffice + pymupdf. fill_pct = how far down page 1 the content reaches."""
-    try:
-        import fitz  # PyMuPDF
-        import numpy as np
-        from PIL import Image
-    except ImportError as e:
-        raise RuntimeError("check_fill needs pymupdf + Pillow + numpy.") from e
-    docx_path = Path(docx_path)
-    with tempfile.TemporaryDirectory() as td:
-        pdf_path = Path(td) / (docx_path.stem + ".pdf")
-        backend = _convert_to_pdf(docx_path, pdf_path)
-        with fitz.open(str(pdf_path)) as pdf:
-            pages = pdf.page_count
-            pix = pdf.load_page(0).get_pixmap(dpi=dpi)
-        img = Image.open(io.BytesIO(pix.tobytes("png"))).convert("L")
-        a = np.asarray(img)
-        inked = np.where((a < 245).any(axis=1))[0]
-        fill = round(100 * (int(inked.max()) + 1) / a.shape[0], 1) if inked.size else 0.0
-    return {"pages": pages, "fill_pct": fill, "backend": backend}
-
-
 # --- The fit loop ------------------------------------------------------------
 # Non-destructive first (tighten spacing, then font), content trimming last.
 _LADDER = [
@@ -211,22 +129,3 @@ def fit_to_one_page(draft: ResumeDraft) -> tuple[ResumeDraft, Style, dict, list[
     notes.append("capped all bullets to 1")
     return d, st, estimate_fill(d, st), notes
 
-
-def verdict(result: dict) -> str:
-    pages, fill = result["pages"], result["fill_pct"]
-    tag = result.get("backend", "?")
-    if pages > 1:
-        return f"OVERFLOW: {pages} pages ({fill}%, {tag}). Trim content or spacing."
-    if fill < TARGET_LOW:
-        return f"SPARSE: {fill}% filled ({tag}). Add a bullet or widen spacing."
-    if fill > TARGET_HIGH:
-        return f"TIGHT: {fill}% filled ({tag}) — fits, little slack."
-    return f"OK: 1 page, {fill}% filled ({tag}); target {TARGET_LOW}-{TARGET_HIGH}."
-
-
-if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        raise SystemExit("usage: python -m stages.fillcheck <resume.docx>")
-    res = check_fill(sys.argv[1])
-    print(res)
-    print(verdict(res))

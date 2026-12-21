@@ -1,7 +1,6 @@
 """STAGE 5 — RENDER. ResumeDraft -> formatted .docx. Deterministic, no LLM.
 
-Formatting follows the house style in "(C) HANDOFF-resume-docx-format.md":
-Calibri body, navy #1F3864 headings/name, grey #444444 sub-text, right-tab dates
+House style: Calibri body, navy #1F3864 headings/name, grey #444444 sub-text, right-tab dates
 at 7.3in. Section order: Profile, Education, Projects, Technical Skills, Experience.
 
 A `Style` (font/spacing scale) lets the fit loop (stages.fillcheck) tighten the

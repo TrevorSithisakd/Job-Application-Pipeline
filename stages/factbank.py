@@ -18,9 +18,6 @@ resume sent to a real employer. So:
 
 Same LLM/Python split as the tailor stage: the model returns STRUCTURE
 (FactBankDoc), Python renders the markdown. The model never emits the artefact.
-
-LEARN: extraction vs generation, why a trusted-source file needs a stricter
-       prompt than a draft, human-in-the-loop on ingestion (not just output).
 """
 from __future__ import annotations
 

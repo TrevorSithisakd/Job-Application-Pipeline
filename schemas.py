@@ -3,8 +3,6 @@
 Validation = parsing raw LLM JSON into one of these models. If it doesn't
 parse, the output is rejected/retried. This is your first line of defence
 against garbage rows and fabrication.
-
-LEARN: pydantic v2 (BaseModel, Field constraints, Literal enums, Optional).
 """
 from __future__ import annotations
 from datetime import date
@@ -53,9 +51,8 @@ class FitScore(BaseModel):
 
 # --- TAILOR stage (stage 4) -------------------------------------------------
 # These model the CONTENT of a resume, not its layout. Each field is typed so
-# the deterministic renderer (Phase C) can format it distinctly, and each bullet
-# is a discrete string so the grounding check (Phase B) can verify claims one at
-# a time. The LLM selects and rewords from the fact bank into this shape; Python
+# the deterministic renderer can format it distinctly, and each bullet is a
+# discrete string so the grounding check can verify claims one at a time. The LLM selects and rewords from the fact bank into this shape; Python
 # renders and enforces one page. Never let the model emit layout.
 
 class ResumeProject(BaseModel):
@@ -89,8 +86,8 @@ class SkillLine(BaseModel):
 
 class ResumeDraft(BaseModel):
     """Produced by the TAILOR stage — a structured, tailored, fact-grounded
-    resume. Rendered deterministically to docx (Phase C); never approved until
-    the grounding check (Phase B) and a human both pass."""
+    resume. Rendered deterministically to docx; never approved until the
+    grounding check and a human both pass."""
     tagline: str                                 # role focus under the name
     profile: str                                 # 3-4 lines, tailored to the JD
     projects: list[ResumeProject] = Field(min_length=1)

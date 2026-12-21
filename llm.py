@@ -7,21 +7,15 @@ Provider: any OpenAI-compatible API (DeepSeek by default). The pieces:
     _build_request(...)          combines them into one request (pure)
 Nothing in the stages changes when the provider does.
 
-Setup:
-    1. Choose a provider and enter its key in the app's Settings, or put
-       LLM_API_KEY + LLM_BASE_URL in .env yourself (a complete pair set as real
-       env vars also works and wins over the file)
-    2. python llm.py   # runs the smoke test at the bottom
+Setup: choose a provider and enter its key in the app's Settings, or put
+LLM_API_KEY + LLM_BASE_URL in .env yourself (a complete pair set as real env
+vars also works and wins over the file).
 
 The key is resolved LAZILY, on the first call — never at import. Reading it at
 import made `import llm` raise without a key, which took `api.py` down with it:
 the server couldn't boot, so there was no way to reach the page that sets the
 key. Deferring it to call time keeps the error just as loud (a stage still fails
 immediately and says why) without making the app unbootable.
-
-LEARN: LLM API calls, structured/JSON output, temperature, retry+backoff,
-       why deterministic stages use temperature=0, import-time vs call-time
-       configuration.
 """
 from __future__ import annotations
 import time
@@ -56,12 +50,6 @@ def _provider():
     return settings.resolve_provider()
 
 
-def _api_key() -> str | None:
-    """The key in use, or None. Kept as a small helper for callers and tests."""
-    provider = _provider()
-    return provider.key if provider else None
-
-
 def has_key() -> bool:
     """Cheap check for the UI: is this app configured enough to make a call?
     A half-written config (key with no URL) counts as no."""
@@ -70,15 +58,6 @@ def has_key() -> bool:
         return _provider() is not None
     except settings.ProviderConfigError:
         return False
-
-
-def reset_client() -> None:
-    """Drop the cached client so the next call rebuilds it. The cache is also
-    keyed on (url, key), so a forgotten reset can no longer serve a stale client.
-    This stays as an explicit way to start fresh."""
-    global _client, _client_for
-    _client = None
-    _client_for = None
 
 
 def _get_client() -> OpenAI:
@@ -211,13 +190,6 @@ def _extract_json(text: str) -> str:
     return text
 
 
-def smoke_test() -> str:
-    """One cheap round-trip proving the key + wiring work. Exposed as a function
-    (not just a __main__ block) so the Setup pane's "Test key" button runs the
-    exact same check — better to find a bad key here than three stages deep."""
-    return call_llm("You are terse.", "Reply with the word OK.")
-
-
 # --- the Settings pane's provider checks -------------------------------------
 
 REJECTED_KEY_MESSAGE = ("The provider rejected this API key. Check you copied all "
@@ -304,11 +276,11 @@ def check_key(base_url: str, key: str) -> bool:
 def test_tiers() -> dict:
     """Send one tiny call through EACH tier, separately.
 
-    Checking only the cheap tier (as smoke_test does) would let a typo in the
-    writing model pass the test and then fail halfway through tailoring a
-    resume. Each tier reports on its own, so the pane can say exactly which
-    model is wrong. Catches only the failures a provider call can produce: the
-    openai SDK's errors, a broken config, and "no provider set up".
+    Checking only the cheap tier would let a typo in the writing model pass the
+    test and then fail halfway through tailoring a resume. Each tier reports on
+    its own, so the pane can say exactly which model is wrong. Catches only the
+    failures a provider call can produce: the openai SDK's errors, a broken
+    config, and "no provider set up".
     """
     import settings
     models = settings.load().llm_models
@@ -320,7 +292,3 @@ def test_tiers() -> dict:
         except (openai.APIError, settings.ProviderConfigError, RuntimeError) as e:
             results[tier] = {"ok": False, "model": model, "error": describe_error(e, model)}
     return {"ok": all(r["ok"] for r in results.values()), "tiers": results}
-
-
-if __name__ == "__main__":
-    print("cheap tier says:", smoke_test())

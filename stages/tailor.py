@@ -4,20 +4,15 @@ v1 'RAG' = load your fact bank + the JD into context (no vector store). True
 retrieval activates in Phase 2 when the corpus outgrows the window.
 
 The LLM boundary is deliberately tight: the model SELECTS and REWORDS facts from
-the fact bank into a structured `ResumeDraft`; Python renders and (later) enforces
-one page. That split is what keeps the output both accurate and consistent.
+the fact bank into a structured `ResumeDraft`; Python renders and enforces one
+page. That split is what keeps the output both accurate and consistent.
 
 Two safety layers before anything is 'final':
-  1. GROUNDING CHECK  — every claim must trace to the fact bank. (Phase B, TODO)
-  2. HUMAN APPROVAL   — you flip approved=1 in the DB / dashboard.
-
-LEARN: RAG fundamentals (retrieval vs context-stuffing), structured output as the
-       control surface, grounding/fact-checking to kill hallucination,
-       human-in-the-loop, separating content generation from layout.
+  1. GROUNDING CHECK  — every claim must trace to the fact bank.
+  2. HUMAN APPROVAL   — you approve the version in the app.
 """
 from __future__ import annotations
 import json
-import sys
 from dataclasses import dataclass
 
 import db
@@ -176,7 +171,7 @@ def check_grounding(draft: ResumeDraft) -> GroundingResult:
 
 def tailor_job(job_id: int) -> TailorResult:
     """Full stage: load job -> draft -> persist as pending. The single entry
-    point the dashboard button (Phase E) will call.
+    point behind the app's Tailor button.
 
     Opt-in per job (it costs the quality model), so this is NOT wired into the
     pipeline.run() loop.
@@ -198,27 +193,3 @@ def tailor_job(job_id: int) -> TailorResult:
         pages=est["pages"], fill_pct=est["fill_pct"], fit_notes=fit_notes,
     )
 
-
-if __name__ == "__main__":
-    # Run one real job end to end. From the project root:
-    #   python -m stages.tailor            # top-fit job
-    #   python -m stages.tailor <job_id>   # a specific job
-    if len(sys.argv) > 1:
-        _jid = int(sys.argv[1])
-    else:
-        _jobs = db.all_jobs()
-        if not _jobs:
-            raise SystemExit("No jobs in the DB. Run the pipeline first.")
-        _jid = _jobs[0]["id"]
-        print(f"No job id given; using top-fit job {_jid}: "
-              f"{_jobs[0]['company']} - {_jobs[0]['title']}\n")
-    _result = tailor_job(_jid)
-    _g = _result.grounding
-    _ok = len(_g.claims) - len(_g.flagged)
-    print(f"Drafted resume v{_result.version} (pending)")
-    print(f"  docx:    {_result.docx_path}")
-    print(f"  fit:     ~{_result.fill_pct}% of {_result.pages} page(s)"
-          + (f"  (trimmed: {'; '.join(_result.fit_notes)})" if _result.fit_notes else ""))
-    print(f"Grounding: {_ok}/{len(_g.claims)} claims supported.")
-    for _c in _g.flagged:
-        print(f"  [FLAG] {_c.claim}")

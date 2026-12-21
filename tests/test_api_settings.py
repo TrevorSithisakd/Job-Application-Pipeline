@@ -26,8 +26,8 @@ from stages import factbank, ingest
 def client(tmp_path, monkeypatch, no_llm_env):
     """A fully isolated app: temp DB, temp settings, temp .env, no real key.
 
-    `paths.ENV_FILE` is the one that matters. llm._api_key() calls load_dotenv on
-    it for every key read, so if it still points at the developer's REAL .env,
+    `paths.ENV_FILE` is the one that matters. settings.resolve_provider() reads
+    it for every key lookup, so if it still points at the developer's REAL .env,
     monkeypatch.delenv is undone the instant anything asks for the key — and
     every "without a key" test silently becomes a "with a key" test. That is why
     llm.py and settings.py both reach it through the module rather than taking
@@ -134,32 +134,6 @@ def test_needs_flags_drive_the_first_run_banner(client):
                      "gmail": True, "sources": True}
 
 
-def test_saving_a_key_writes_env_and_clears_the_cached_client(client, monkeypatch):
-    monkeypatch.setattr(llm, "_client", "stale-sentinel")
-    r = client.post("/api/settings/key", json={"key": "sk-brand-new"})
-    assert r.status_code == 200
-    assert "LLM_API_KEY=sk-brand-new" in paths.ENV_FILE.read_text(encoding="utf-8")
-    assert llm._client is None, "cached client must be dropped or the old key keeps winning"
-
-
-def test_empty_key_is_rejected(client):
-    assert client.post("/api/settings/key", json={"key": "  "}).status_code == 400
-
-
-def test_key_test_reports_failure_without_raising(client, monkeypatch):
-    def boom():
-        raise RuntimeError("401 unauthorized")
-
-    monkeypatch.setattr(llm, "smoke_test", boom)
-    body = client.post("/api/settings/key/test").json()
-    assert body["ok"] is False and "401" in body["error"]
-
-
-def test_key_test_reports_success(client, monkeypatch):
-    monkeypatch.setattr(llm, "smoke_test", lambda: "OK")
-    assert client.post("/api/settings/key/test").json() == {"ok": True, "reply": "OK"}
-
-
 # --- preferences and rubric --------------------------------------------------
 
 def test_preferences_round_trip(client):
@@ -263,10 +237,10 @@ def test_factbank_extract_without_a_key_is_a_clear_409(client, monkeypatch):
 
 # --- email sources -----------------------------------------------------------
 
-def test_senders_endpoint_shows_the_fallback_before_configuration(client):
-    body = client.get("/api/settings/senders").json()
-    assert body["configured"] is False
-    assert body["effective"] == settings.DEFAULT_SOURCES
+def test_settings_show_the_sender_fallback_before_configuration(client):
+    body = client.get("/api/settings").json()
+    assert body["sources_configured"] is False
+    assert body["effective_sources"] == settings.DEFAULT_SOURCES
 
 
 def test_saving_senders_normalises_dedupes_and_marks_configured(client):
@@ -394,9 +368,10 @@ def gmail(monkeypatch):
 
 
 def _fill_required(client, gmail):
-    """Everything the gate asks for, done through the same endpoints the wizard
-    uses rather than by writing files directly."""
-    client.post("/api/settings/key", json={"key": "sk-test-0123456789"})
+    """Everything the gate asks for. The provider is saved directly (the wizard's
+    endpoint would check the key with a real provider); the rest goes through
+    the same endpoints the wizard uses."""
+    settings.set_provider("https://api.deepseek.com", "sk-test-0123456789")
     client.put("/api/settings/profile", json={"content": "# Me\nML engineer."})
     client.put("/api/settings/factbank", json={"content": "- Built a forecasting model."})
     gmail["ready"] = True
@@ -410,7 +385,7 @@ def test_fresh_install_is_not_set_up(client, gmail):
 
 
 def test_complete_is_refused_and_names_what_is_missing(client, gmail):
-    client.post("/api/settings/key", json={"key": "sk-test-0123456789"})
+    settings.set_provider("https://api.deepseek.com", "sk-test-0123456789")
     r = client.post("/api/setup/complete")
     assert r.status_code == 409
     assert set(r.json()["detail"]["missing"]) == {"profile", "fact_bank", "gmail"}

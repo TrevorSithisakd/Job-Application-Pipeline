@@ -195,11 +195,12 @@ editor or a restart.
 > Already had it configured before the wizard existed? You will never see it —
 > an install with all four already in place is marked complete on first boot.
 
-### 1. API key
-Paste your [DeepSeek key](https://platform.deepseek.com/api_keys) into the
-**API key** pane and press **Test key** to confirm it works before spending a
-real run finding out it doesn't. It's written to `.env`, which is gitignored. A
-real `DEEPSEEK_API_KEY` environment variable still takes priority.
+### 1. AI provider
+Under **AI provider**, pick a provider (DeepSeek is the default), paste its API
+key and press **Save Models and Test** to confirm both models answer before
+spending a real run finding out they don't. The key is written to `.env`, which
+is gitignored. A real `LLM_API_KEY` + `LLM_BASE_URL` pair in the environment
+still takes priority.
 
 ### 2. Your profile and fact bank (required)
 Under **Profile & fact bank**:
@@ -262,9 +263,8 @@ bundles one):
 4. Download it as **`credentials.json`** into the project root. It is gitignored,
    and `jobpipe.spec` bundles it into the .exe.
 
-The old terminal sign-in (`python -m pipeline` with no `token.json`) uses a
-random loopback port and therefore still wants a **Desktop** client. Once
-`token.json` exists — from either route — the CLI works with the web client too.
+Signing in only happens in the app. Connect Gmail there once and the
+`python -m pipeline` command line reuses the same `token.json`.
 
 ## Usage
 
@@ -370,9 +370,7 @@ app folder.
 ## Notes & limits
 
 - **Local, single-user.** No auth, meant to run on your own machine at localhost.
-- **Sender discovery** is in Setup → Email sources (it used to mean running
-  `python -m stages.ingest audit` and reading the output by eye — that still
-  works, and now prints a `JOB?` marker beside the likely ones).
+- **Sender discovery** is in Setup → Email sources.
 - **Alert emails are teasers.** The full JD lives behind each posting's link;
   paste it into the job before tailoring (scraping is deliberately avoided to
   respect the job boards' terms).
@@ -385,7 +383,5 @@ app folder.
 - **Gmail access expires weekly** while the Google project is in Testing mode; a
   banner asks you to reconnect, and the board keeps working meanwhile.
 - **One-page fit** uses a dependency-free height estimator, so it runs anywhere.
-  An *exact* page check (`python -m stages.fillcheck <docx>`) is optional and needs
-  MS Word (`docx2pdf`) or LibreOffice installed.
 - Tailoring makes two quality-tier LLM calls per resume; fit-scoring makes one
   cheap call per new job.

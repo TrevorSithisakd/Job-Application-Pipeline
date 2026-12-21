@@ -1,4 +1,4 @@
-# Dev + optional tooling — NOT needed to run or deploy the app.
+# Dev tooling: NOT needed to run the app.
 -r requirements.txt
 
 pytest>=8
@@ -6,8 +6,3 @@ httpx                # FastAPI TestClient (tests/test_api_settings.py)
 pyinstaller          # builds the Windows .exe (python build_exe.py). Build-time
                      # only: nothing imports it at runtime.
 
-# Exact one-page fill check (stages/fillcheck.check_fill). Needs MS Word
-# (docx2pdf) or LibreOffice installed. The deployed app doesn't use these — the
-# one-page fit runs on the pure-Python estimator.
-docx2pdf
-pymupdf

@@ -19,9 +19,6 @@ Everything unusual in this file exists because of the packaged build:
   The Server object is also needed directly, so lifecycle can ask it to stop.
 * **Auto-exit is opt-in.** Frozen builds quit when the last tab closes. Your dev
   runs do not, or every closed tab would kill the server you are working on.
-
-LEARN: frozen apps (sys.frozen, _MEIPASS), why static import analysis matters,
-       graceful shutdown, single-instance checks.
 """
 from __future__ import annotations
 

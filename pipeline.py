@@ -1,25 +1,8 @@
-"""ORCHESTRATOR — wires the four stages end to end. This is the `run one command`.
-
-LEARN: pipeline composition, where errors are caught, run idempotency, logging.
-"""
+"""ORCHESTRATOR — wires the four stages end to end. This is the `run one command`."""
 from __future__ import annotations
 import db
 import settings
-from stages import ingest, extract, fitscore, tailor
-
-
-def _email_is_done(extract_failed: bool, jobs_found: int, jobs_failed: int) -> bool:
-    """Decide whether an email may be recorded as processed (and so SKIPPED on
-    every later run that sees it).
-
-    extract_failed: extract.extract raised (LLM down, unparseable output, ...)
-    jobs_found:     how many jobs extraction returned (0 = not a posting email)
-    jobs_failed:    how many of those jobs raised while being stored/scored
-
-    Returning True is a one-way door: a skipped email is never extracted again,
-    so any job inside it that didn't get scored stays unscored.
-    """
-    return not extract_failed and jobs_failed == 0
+from stages import ingest, extract, fitscore
 
 
 def run(days: int = 7, progress: dict | None = None) -> dict:
@@ -52,9 +35,7 @@ def run(days: int = 7, progress: dict | None = None) -> dict:
         except Exception as e:
             skipped += 1
             print(f"  [skip email] {email_id}: {type(e).__name__}: {e}")
-            if _email_is_done(extract_failed=True, jobs_found=0, jobs_failed=0):
-                db.mark_email_processed(email_id, jobs_found=0)
-            continue
+            continue                                # not marked: retried next run
         if not jobs:
             print(f"  [no jobs] {email_id}")        # not a posting email
 
@@ -80,8 +61,9 @@ def run(days: int = 7, progress: dict | None = None) -> dict:
         # Resume stage is opt-in per job (it costs the quality model):
         # tailor.tailor_job(job_id) drafts, grounds, and renders a pending resume.
 
-        if _email_is_done(extract_failed=False, jobs_found=len(jobs),
-                          jobs_failed=jobs_failed):
+        # Marking is a one-way door: a processed email is never extracted again,
+        # so only mark it when every job inside it was stored and scored.
+        if jobs_failed == 0:
             db.mark_email_processed(email_id, jobs_found=len(jobs))
 
     archived = db.sweep_rejected(settings.load().auto_archive_rejected_days)
