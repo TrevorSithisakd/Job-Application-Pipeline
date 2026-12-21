@@ -26,9 +26,6 @@ Three details that are easy to get wrong:
   oauthlib refuses to parse an http:// authorization response (it wants TLS),
   and our loopback redirect is plain http. Handing it the code skips that check.
   Google explicitly allows http on 127.0.0.1 loopback redirects.
-
-LEARN: OAuth authorization-code flow, PKCE, state/CSRF, refresh tokens, and why
-       an open-redirect whitelist matters on a callback.
 """
 from __future__ import annotations
 

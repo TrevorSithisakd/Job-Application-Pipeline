@@ -10,10 +10,6 @@ Three things kept separate:
 
 Everything is read per call, never at import. The Setup pane edits all of it at
 runtime, and an import-time constant cannot change without a restart.
-
-LEARN: instructions-vs-context distinction, rubric design, constrained outputs,
-       calibration (does a 70 mean the same thing across roles?), configuration
-       as data rather than code.
 """
 from __future__ import annotations
 import json

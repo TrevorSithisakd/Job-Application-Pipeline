@@ -134,7 +134,7 @@ def test_disabling_every_source_falls_back_rather_than_matching_nothing():
 
 # --- .env key writer ---------------------------------------------------------
 
-def test_set_api_key_preserves_other_lines(temp_settings, no_llm_env):
+def test_set_provider_preserves_other_lines(temp_settings, no_llm_env):
     """.env is hand-edited and may hold comments and unrelated variables, so the
     writer rewrites one line rather than regenerating the file."""
     paths.ENV_FILE.write_text(
@@ -142,7 +142,7 @@ def test_set_api_key_preserves_other_lines(temp_settings, no_llm_env):
         "LLM_BASE_URL=https://api.deepseek.com\nTRAILING=yes\n",
         encoding="utf-8")
 
-    settings.set_api_key("sk-new")
+    settings.set_provider("https://api.deepseek.com", "sk-new")
 
     text = paths.ENV_FILE.read_text(encoding="utf-8")
     assert "# my notes" in text
@@ -152,32 +152,32 @@ def test_set_api_key_preserves_other_lines(temp_settings, no_llm_env):
     assert "sk-old" not in text
 
 
-def test_set_api_key_appends_when_absent(temp_settings, no_llm_env):
+def test_set_provider_appends_when_absent(temp_settings, no_llm_env):
     paths.ENV_FILE.write_text("OTHER=1\n", encoding="utf-8")
-    settings.set_api_key("sk-fresh")
+    settings.set_provider("https://api.deepseek.com", "sk-fresh")
     text = paths.ENV_FILE.read_text(encoding="utf-8")
     assert "OTHER=1" in text and "LLM_API_KEY=sk-fresh" in text
 
 
-def test_set_api_key_creates_the_file(temp_settings, no_llm_env):
-    settings.set_api_key("sk-created")
+def test_set_provider_creates_the_file(temp_settings, no_llm_env):
+    settings.set_provider("https://api.deepseek.com", "sk-created")
     assert "LLM_API_KEY=sk-created" in paths.ENV_FILE.read_text(encoding="utf-8")
 
 
-def test_set_api_key_updates_the_live_process(monkeypatch):
+def test_set_provider_updates_the_live_process(monkeypatch):
     """load_dotenv never overrides an already-set variable, so without this the
     OLD key would keep winning for the life of the process and the Setup pane
     would look broken."""
     import os
     monkeypatch.setenv("LLM_API_KEY", "sk-stale")
     monkeypatch.setenv("LLM_BASE_URL", "https://api.deepseek.com")
-    settings.set_api_key("sk-live")
+    settings.set_provider("https://api.deepseek.com", "sk-live")
     assert os.environ["LLM_API_KEY"] == "sk-live"
 
 
-def test_set_api_key_rejects_empty():
+def test_set_provider_rejects_empty():
     with pytest.raises(ValueError):
-        settings.set_api_key("   ")
+        settings.set_provider("https://api.deepseek.com", "   ")
 
 
 def test_env_path_has_exactly_one_binding(temp_settings, monkeypatch):
@@ -201,15 +201,15 @@ def test_env_path_has_exactly_one_binding(temp_settings, monkeypatch):
     assert not hasattr(llm, "ENV_FILE"), \
         "llm must not shadow paths.ENV_FILE with its own binding"
 
-    settings.set_api_key("sk-written-here")
+    settings.set_provider("https://api.deepseek.com", "sk-written-here")
     clear_env()                                   # force a file read
-    assert llm._api_key() == "sk-written-here"
+    assert llm._provider().key == "sk-written-here"
 
     # And with the temp file pointed elsewhere, no key is visible — proving the
     # read really followed the patched path rather than a real .env on disk.
     monkeypatch.setattr(paths, "ENV_FILE", temp_settings / "nonexistent.env")
     clear_env()
-    assert llm._api_key() is None
+    assert llm._provider() is None
 
 
 def test_api_key_status_never_leaks_the_key(monkeypatch):

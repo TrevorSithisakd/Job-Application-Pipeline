@@ -1,7 +1,6 @@
 """STAGE 5 — RENDER. ResumeDraft -> formatted .docx. Deterministic, no LLM.
 
-Formatting follows the house style in "(C) HANDOFF-resume-docx-format.md":
-Calibri body, navy #1F3864 headings/name, grey #444444 sub-text, right-tab dates
+House style: Calibri body, navy #1F3864 headings/name, grey #444444 sub-text, right-tab dates
 at 7.3in. Section order: Profile, Education, Projects, Technical Skills, Experience.
 
 A `Style` (font/spacing scale) lets the fit loop (stages.fillcheck) tighten the
@@ -9,8 +8,8 @@ document toward one page without changing any content. Style() defaults reproduc
 the spec exactly. The base geometry constants below are the single source of truth
 shared with the estimator.
 
-NAME and CONTACT are static identity, not part of the LLM draft. Edit them for a
-different person.
+The name and contact line come from your settings (ResumeHeader), not from the
+LLM draft.
 """
 from __future__ import annotations
 from dataclasses import dataclass
@@ -22,15 +21,12 @@ from docx.enum.text import WD_TAB_ALIGNMENT
 from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
 
-from schemas import ResumeDraft
+from schemas import ResumeDraft, ResumeHeader
 from paths import RESUMES_DIR
 
 NAVY = RGBColor(0x1F, 0x38, 0x64)
 GREY = RGBColor(0x44, 0x44, 0x44)
 RIGHT_TAB = Inches(7.3)
-
-NAME = "TREVOR SITHISAKD"
-CONTACT = "sithisakdt@gmail.com  ·  0404 572 597  ·  Sydney, NSW  ·  github.com/TrevorSithisakd"
 
 # --- Base geometry (spec) — shared source of truth with the estimator --------
 PAGE_H_PT, PAGE_W_PT = 792.0, 612.0                 # Letter
@@ -74,17 +70,18 @@ def _new_doc(st: Style) -> Document:
     return doc
 
 
-def _name_block(doc, tagline, st: Style):
-    p = doc.add_paragraph(); r = p.add_run(NAME)
+def _name_block(doc, header: ResumeHeader, tagline, st: Style):
+    p = doc.add_paragraph(); r = p.add_run(header.name.upper())
     r.bold = True; r.font.size = Pt(st.fs(NAME_PT)); r.font.color.rgb = NAVY
     p.paragraph_format.space_after = Pt(st.sp(NAME_AFTER))
     if tagline:
         p2 = doc.add_paragraph(); r2 = p2.add_run(tagline)
         r2.bold = True; r2.font.size = Pt(st.fs(TAGLINE_PT)); r2.font.color.rgb = GREY
         p2.paragraph_format.space_after = Pt(st.sp(TAGLINE_AFTER))
-    p3 = doc.add_paragraph(); r3 = p3.add_run(CONTACT)
-    r3.font.size = Pt(st.fs(CONTACT_PT)); r3.font.color.rgb = GREY
-    p3.paragraph_format.space_after = Pt(st.sp(CONTACT_AFTER))
+    if header.contact:
+        p3 = doc.add_paragraph(); r3 = p3.add_run(header.contact)
+        r3.font.size = Pt(st.fs(CONTACT_PT)); r3.font.color.rgb = GREY
+        p3.paragraph_format.space_after = Pt(st.sp(CONTACT_AFTER))
 
 
 def _heading(doc, text, st: Style):
@@ -136,14 +133,15 @@ def _skill_line(doc, label, rest, st: Style):
     p.add_run(rest).font.size = Pt(st.fs(SKILL_PT))
 
 
-def render(draft: ResumeDraft, job_id: int, version, style: Style | None = None) -> Path:
+def render(draft: ResumeDraft, header: ResumeHeader, job_id: int, version,
+           style: Style | None = None) -> Path:
     """ResumeDraft -> styled .docx at data/resumes/<job_id>/v<version>.docx."""
     st = style or Style()
     path = RESUMES_DIR / str(job_id) / f"v{version}.docx"
     path.parent.mkdir(parents=True, exist_ok=True)
     doc = _new_doc(st)
 
-    _name_block(doc, draft.tagline, st)
+    _name_block(doc, header, draft.tagline, st)
     _heading(doc, "Profile", st)
     _body(doc, draft.profile, st)
     _heading(doc, "Education", st)

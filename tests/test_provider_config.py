@@ -195,24 +195,6 @@ def test_values_that_would_inject_extra_env_lines_are_rejected(url, key):
     assert read_env() == "OTHER=keep\n"
 
 
-def test_set_api_key_on_a_legacy_install_keeps_it_on_deepseek():
-    """The Settings key box changes the key for the CURRENT provider. On a legacy
-    install that provider is DeepSeek, so the new key is pinned there explicitly."""
-    write_env("DEEPSEEK_API_KEY=sk-old\n")
-    settings.set_api_key("sk-replacement")
-    text = read_env()
-    assert "LLM_API_KEY=sk-replacement" in text
-    assert "LLM_BASE_URL=https://api.deepseek.com" in text
-    assert "DEEPSEEK_API_KEY" not in text
-
-
-def test_set_api_key_keeps_the_current_url():
-    write_env("LLM_API_KEY=sk-a\nLLM_BASE_URL=https://openrouter.ai/api/v1\n")
-    settings.set_api_key("sk-b")
-    p = settings.resolve_provider()
-    assert (p.base_url, p.key) == ("https://openrouter.ai/api/v1", "sk-b")
-
-
 def test_status_reports_a_misconfiguration_instead_of_raising():
     """GET /api/settings calls this on every page load. A half-written .env must
     show up as a problem in the UI, not as a 500 that blanks the page."""
@@ -233,7 +215,7 @@ class FakeOpenAI:
 
 def test_client_uses_the_resolved_url_and_rebuilds_when_it_changes(monkeypatch):
     """The cache is keyed by (url, key), so it cannot serve a client pointed at
-    the old provider, even if some code path forgets to call reset_client()."""
+    the old provider."""
     monkeypatch.setattr(llm, "OpenAI", FakeOpenAI)
     FakeOpenAI.built = []
 
@@ -241,7 +223,7 @@ def test_client_uses_the_resolved_url_and_rebuilds_when_it_changes(monkeypatch):
     first = llm._get_client()
     assert llm._get_client() is first, "same config must reuse the client"
 
-    # Simulate a hand edit plus a fresh process view of the file, with no reset_client()
+    # Simulate a hand edit plus a fresh process view of the file
     for name in ("LLM_API_KEY", "LLM_BASE_URL"):
         monkeypatch.delenv(name, raising=False)
     write_env("LLM_API_KEY=sk-a\nLLM_BASE_URL=https://openrouter.ai/api/v1\n")

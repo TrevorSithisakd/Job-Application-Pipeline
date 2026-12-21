@@ -1,13 +1,8 @@
-"""STAGE 1 — INGEST. Gmail job-alert emails -> list of (email_id, raw_body).
-
-LEARN: Gmail API OAuth flow, Gmail query syntax (from:, subject:, newer_than:),
-       MIME/email parsing, stripping HTML to clean text.
-"""
+"""STAGE 1 — INGEST. Gmail job-alert emails -> list of (email_id, raw_body)."""
 from __future__ import annotations
 import base64
 import json
 import re
-import sys
 from email.utils import parseaddr
 from html import unescape
 
@@ -15,10 +10,8 @@ from collections import Counter
 from google.auth.transport.requests import Request
 from google.auth.exceptions import RefreshError
 from google.oauth2.credentials import Credentials
-from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
-from googleapiclient.errors import HttpError
-from paths import CREDENTIALS_FILE, TOKEN_FILE
+from paths import TOKEN_FILE
 
 SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 
@@ -38,27 +31,46 @@ def _sender_query() -> str:
     return " OR ".join(settings.sender_values())
 
 
+def _load_creds() -> Credentials | None:
+    """The saved Gmail token, refreshed silently if needed, or None.
+
+    Google expires refresh tokens after ~7 days for apps still in "testing", so
+    a failed refresh is expected, not exceptional: it means "reconnect".
+    """
+    if not TOKEN_FILE.exists():
+        return None
+    try:
+        creds = Credentials.from_authorized_user_file(str(TOKEN_FILE), SCOPES)
+    except Exception:
+        return None
+    if creds.valid:
+        return creds
+    if creds.expired and creds.refresh_token:
+        try:
+            creds.refresh(Request())
+        except RefreshError:
+            return None
+        TOKEN_FILE.write_text(creds.to_json(), encoding="utf-8")
+        return creds
+    return None
+
+
 def credentials_ready() -> bool:
     """True if a Gmail service can be built WITHOUT an interactive login — i.e.
     the token is valid or silently refreshable. The web app calls this before an
     ingest run, because a browser fetch can't complete the OAuth consent flow.
     """
-    if not TOKEN_FILE.exists():
-        return False
-    try:
-        creds = Credentials.from_authorized_user_file(str(TOKEN_FILE), SCOPES)
-    except Exception:
-        return False
-    if creds.valid:
-        return True
-    if creds.expired and creds.refresh_token:
-        try:
-            creds.refresh(Request())
-            TOKEN_FILE.write_text(creds.to_json(), encoding="utf-8")
-            return True
-        except RefreshError:
-            return False
-    return False
+    return _load_creds() is not None
+
+
+def _gmail_service():
+    """A Gmail API client from the saved token. Signing in happens in the
+    browser (Settings -> Gmail -> Connect Gmail; see google_auth.py)."""
+    creds = _load_creds()
+    if creds is None:
+        raise RuntimeError("Gmail is not connected. Open Settings -> Gmail and "
+                           "press Connect Gmail.")
+    return build("gmail", "v1", credentials=creds)
 
 
 # Gmail returns pages of ~100. A cap keeps a wide window from turning into
@@ -75,6 +87,23 @@ MAX_MESSAGES = 500
 GMAIL_RETRIES = 5
 
 
+def _message_ids(service, query: str, cap: int):
+    """Yield up to `cap` ids of messages matching `query`, following Gmail's
+    pages. Reading only the first page (~100) used to silently drop the oldest
+    alerts in a wide window."""
+    seen, page_token = 0, None
+    while seen < cap:
+        resp = (service.users().messages()
+                .list(userId="me", q=query, maxResults=100, pageToken=page_token)
+                .execute(num_retries=GMAIL_RETRIES))
+        for msg in resp.get("messages", [])[:cap - seen]:
+            seen += 1
+            yield msg["id"]
+        page_token = resp.get("nextPageToken")
+        if not page_token:
+            return
+
+
 def fetch_job_emails(days: int = 7, query: str | None = None,
                      max_messages: int = MAX_MESSAGES) -> list[tuple[str, str]]:
     """Return [(gmail_message_id, clean_text_body), ...] for alerts in the last
@@ -83,76 +112,26 @@ def fetch_job_emails(days: int = 7, query: str | None = None,
     Senders come from the Setup pane (scan your inbox, or add them by hand).
     Note: noreply@s.seek.com.au also sends application-status emails - those flow
     through here by design and get rejected downstream (extract/fitscore).
-
-    PAGINATES. This used to read only the first page of results — roughly 100
-    messages — and silently drop the rest, which was easy to miss while the
-    sender list was a fixed handful. Now that you can add senders from the UI,
-    a wide window plus a few boards blows past one page routinely, so the run
-    would quietly skip the oldest alerts in its own window.
     """
     if query is None:
         query = f"from:({_sender_query()}) newer_than:{days}d"
     service = _gmail_service()
 
-    messages = []
-    page_token = None
-    while len(messages) < max_messages:
-      resp = (service.users().messages()
-              .list(userId="me", q=query, maxResults=100, pageToken=page_token)
-              .execute(num_retries=GMAIL_RETRIES))
-      messages.extend(resp.get("messages", []))
-      page_token = resp.get("nextPageToken")
-      if not page_token:
-        break
-    messages = messages[:max_messages]
-
     results = []
-    for msg in messages:
-      msg_id = msg["id"]
-      full = (service.users().messages()
-              .get(userId="me", id=msg_id, format="full")
-              .execute(num_retries=GMAIL_RETRIES))
-      body = extract_text(full["payload"])
+    for msg_id in _message_ids(service, query, max_messages):
+        full = (service.users().messages()
+                .get(userId="me", id=msg_id, format="full")
+                .execute(num_retries=GMAIL_RETRIES))
+        body = extract_text(full["payload"])
 
-      # Never hand a None/blank body downstream: the API rejects non-string
-      # content outright, which reads as a confusing 400 rather than "no text".
-      if not body or not body.strip():
-        print(f"  [no body] {msg_id}")
-        continue
-
-      results.append((msg_id, body))
+        # Never hand a None/blank body downstream: the API rejects non-string
+        # content outright, which reads as a confusing 400 rather than "no text".
+        if not body or not body.strip():
+            print(f"  [no body] {msg_id}")
+            continue
+        results.append((msg_id, body))
     return results
 
-def _gmail_service():
-  """Gets the service object for credentials for gmail API
-  """
-  creds = None
-  # The file token.json stores the user's access and refresh tokens, and is
-  # created automatically when the authorization flow completes for the first
-  # time.
-  if TOKEN_FILE.exists():
-    creds = Credentials.from_authorized_user_file(str(TOKEN_FILE), SCOPES)
-  # If there are no (valid) credentials available, let the user log in.
-  if not creds or not creds.valid:
-    # Try a silent refresh first. Google expires refresh tokens after ~7 days
-    # for apps still in "testing", so a revoked token is expected, not
-    # exceptional — catch it and fall through to a fresh login instead of
-    # crashing (which is what forced the manual token.json delete).
-    if creds and creds.expired and creds.refresh_token:
-      try:
-        creds.refresh(Request())
-      except RefreshError:
-        creds = None
-    if not creds or not creds.valid:
-      flow = InstalledAppFlow.from_client_secrets_file(
-          str(CREDENTIALS_FILE), SCOPES
-      )
-      creds = flow.run_local_server(port=0)
-    # Save the credentials for the next run
-    TOKEN_FILE.write_text(creds.to_json(), encoding="utf-8")
-  # build the resource
-  service = build("gmail", "v1", credentials=creds)
-  return service
 
 def extract_text(payload):
   """Best available body text, or None if the email carries none.
@@ -200,9 +179,8 @@ def _clean_text(text):
   return text
 
 # --- Sender discovery (Setup: email sources) --------------------------------
-# Finding which senders to scrape used to mean running `python -m stages.ingest
-# audit` and reading a wall of addresses. Same sweep, but it returns data now so
-# the Setup pane can show it as a checklist.
+# Scans the inbox for job-alert senders so the Setup pane can show them as a
+# checklist.
 
 DEFAULT_AUDIT_QUERY = "category:updates newer_than:90d"
 MAX_SCAN_MESSAGES = 800
@@ -271,41 +249,28 @@ def scan_senders(query: str = DEFAULT_AUDIT_QUERY,
   counts: Counter[str] = Counter()
   info: dict[str, dict] = {}
   seen = 0
-  page_token = None
 
-  while seen < max_messages:
-    resp = (
+  for msg_id in _message_ids(service, query, max_messages):
+    meta = (
         service.users().messages()
-        .list(userId="me", q=query, maxResults=100, pageToken=page_token)
+        .get(userId="me", id=msg_id, format="metadata",
+             metadataHeaders=["From", "Subject"])
         .execute(num_retries=GMAIL_RETRIES)
     )
-    batch = resp.get("messages", [])
-    for msg in batch:
-      if seen >= max_messages:
-        break
-      meta = (
-          service.users().messages()
-          .get(userId="me", id=msg["id"], format="metadata",
-               metadataHeaders=["From", "Subject"])
-          .execute(num_retries=GMAIL_RETRIES)
-      )
-      headers = {h["name"]: h["value"] for h in meta["payload"].get("headers", [])}
-      display, address, domain = _parse_from(headers.get("From", ""))
-      seen += 1
-      if not domain:
-        continue
-      counts[domain] += 1
-      entry = info.setdefault(domain, {"address": address, "display_name": display,
-                                       "subjects": []})
-      subject = headers.get("Subject", "").strip()
-      # Two samples is enough to classify and keeps the LLM payload small.
-      if subject and len(entry["subjects"]) < 2 and subject not in entry["subjects"]:
-        entry["subjects"].append(subject)
-      if progress is not None and seen % 25 == 0:
-        progress.update(scanned=seen, message=f"scanned {seen} emails…")
-    page_token = resp.get("nextPageToken")
-    if not page_token:
-      break
+    headers = {h["name"]: h["value"] for h in meta["payload"].get("headers", [])}
+    display, address, domain = _parse_from(headers.get("From", ""))
+    seen += 1
+    if not domain:
+      continue
+    counts[domain] += 1
+    entry = info.setdefault(domain, {"address": address, "display_name": display,
+                                     "subjects": []})
+    subject = headers.get("Subject", "").strip()
+    # Two samples is enough to classify and keeps the LLM payload small.
+    if subject and len(entry["subjects"]) < 2 and subject not in entry["subjects"]:
+      entry["subjects"].append(subject)
+    if progress is not None and seen % 25 == 0:
+      progress.update(scanned=seen, message=f"scanned {seen} emails…")
 
   if progress is not None:
     progress.update(scanned=seen, message="classifying senders…")
@@ -370,8 +335,7 @@ Give exactly one verdict per domain you were given."""
 
 def _llm_classify(rows: list[dict]) -> dict[str, bool]:
   """One cheap-tier call for all undecided senders. Imported inside the function
-  so this module stays importable (and `python -m stages.ingest audit` keeps
-  working) on an install with no API key configured yet."""
+  so this module stays importable on an install with no API key configured yet."""
   from llm import call_structured
   from schemas import SenderClassification
 
@@ -395,20 +359,4 @@ def discover_senders(query: str = DEFAULT_AUDIT_QUERY,
     row["already_added"] = (row["domain"] in configured
                             or row["address"] in configured)
   return found
-
-
-def audit_senders(query: str = DEFAULT_AUDIT_QUERY) -> None:
-  """Print the scan, most frequent first — the original terminal workflow, kept
-  working now that scan_senders() returns data instead of printing it."""
-  for row in scan_senders(query):
-    flag = "JOB?" if _looks_like_job_alert(
-        row["domain"], row["address"], row["sample_subjects"]) else "    "
-    print(f"{row['count']:4d}  {flag}  {row['domain']:40s}  {row['display_name']}")
-
-
-if __name__ == "__main__":
-  if "audit" in sys.argv:
-    audit_senders()
-  else:
-    print(fetch_job_emails())
 

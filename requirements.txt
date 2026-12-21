@@ -18,4 +18,4 @@ websockets          # uvicorn speaks HTTP only on its own; this adds the WebSock
 google-api-python-client
 google-auth-oauthlib
 
-# Dev + optional tooling live in requirements-dev.txt (tests, exact fill check).
+# Dev tooling (tests, the exe build) lives in requirements-dev.txt.

@@ -51,10 +51,8 @@ a = Analysis(
     hiddenimports=hiddenimports,
     hookspath=[],
     runtime_hooks=[],
-    # Test and optional-tooling packages. docx2pdf drives Word through COM and
-    # pymupdf ships a large binary; neither is used by the running app, and
-    # excluding them keeps the build far smaller.
-    excludes=["pytest", "docx2pdf", "fitz", "pymupdf", "tests", "matplotlib", "tkinter"],
+    # Packages the running app never imports; excluding them keeps the build smaller.
+    excludes=["pytest", "tests", "matplotlib", "tkinter"],
     noarchive=False,
 )
 

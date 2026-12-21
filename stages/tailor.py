@@ -4,23 +4,19 @@ v1 'RAG' = load your fact bank + the JD into context (no vector store). True
 retrieval activates in Phase 2 when the corpus outgrows the window.
 
 The LLM boundary is deliberately tight: the model SELECTS and REWORDS facts from
-the fact bank into a structured `ResumeDraft`; Python renders and (later) enforces
-one page. That split is what keeps the output both accurate and consistent.
+the fact bank into a structured `ResumeDraft`; Python renders and enforces one
+page. That split is what keeps the output both accurate and consistent.
 
 Two safety layers before anything is 'final':
-  1. GROUNDING CHECK  — every claim must trace to the fact bank. (Phase B, TODO)
-  2. HUMAN APPROVAL   — you flip approved=1 in the DB / dashboard.
-
-LEARN: RAG fundamentals (retrieval vs context-stuffing), structured output as the
-       control surface, grounding/fact-checking to kill hallucination,
-       human-in-the-loop, separating content generation from layout.
+  1. GROUNDING CHECK  — every claim must trace to the fact bank.
+  2. HUMAN APPROVAL   — you approve the version in the app.
 """
 from __future__ import annotations
 import json
-import sys
 from dataclasses import dataclass
 
 import db
+import settings
 from paths import FACT_BANK_FILE
 from schemas import (Job, ResumeDraft, GroundingReport, GroundingResult,
                      GroundedClaim)
@@ -61,20 +57,19 @@ Grounding (non-negotiable):
   tools, dates, or experience.
 - You may reword, reorder, and re-emphasise to match the job. You may NOT add.
 - Mirror the JD's exact tool/skill names ONLY when they are already true in the
-  fact bank. Say "scikit-learn" if the JD does and the fact bank supports it;
-  say "K-means/clustering" only because the Data Mining coursework supports it.
-- Keep honest gaps honest. If the JD wants a tool the fact bank marks as a gap
-  (Tableau, Power BI, Snowflake, SAS), never claim proficiency — surface the
-  closest true equivalent (Streamlit/Matplotlib for BI, BigQuery for Snowflake).
+  fact bank. Use the JD's wording for a skill the fact bank supports; never add a
+  skill just because the JD asks for it.
+- Keep honest gaps honest. If the JD wants a tool the fact bank marks as a gap or
+  never mentions, never claim it. Surface the closest true equivalent the fact
+  bank does support instead.
 
 Tailoring:
 - Pick the 3-5 most JD-relevant projects, most relevant first. Set each project's
   `angle` to a short JD-tailored framing of the same true work.
 - Order `skills` so the JD's top keywords appear in the first one or two lines.
-- Curate the `education` line's coursework to the JD (surface Bayesian/econometrics
-  for stats-heavy roles, Data Mining/clustering for analytics roles).
-- Set `tagline` to mirror the JD's framing (e.g. "Statistical Modelling",
-  "Deep Learning", "Data Science · Analytics · AI").
+- Curate the `education` line to the JD: lead with the coursework or results from
+  the fact bank that matter most for this role.
+- Set `tagline` to a short phrase that mirrors the JD's framing of the role.
 - `profile` is 3-4 tight lines. Each project has 1-3 bullets, each experience 1-2.
 
 Prose style: plain and direct. No em dashes. No AI-tells — no rule-of-three
@@ -83,6 +78,10 @@ padding, no "in today's landscape", no explaining why something matters.
 Return ONLY a JSON object conforming to this schema (no prose, no markdown fences):
 {_SCHEMA}
 """
+
+
+class NoResumeHeader(ValueError):
+    """Settings have no name for the top of the resume. Its message is for the user."""
 
 
 @dataclass
@@ -176,11 +175,18 @@ def check_grounding(draft: ResumeDraft) -> GroundingResult:
 
 def tailor_job(job_id: int) -> TailorResult:
     """Full stage: load job -> draft -> persist as pending. The single entry
-    point the dashboard button (Phase E) will call.
+    point behind the app's Tailor button.
 
     Opt-in per job (it costs the quality model), so this is NOT wired into the
     pipeline.run() loop.
+
+    Checks the resume header first, before any paid call: a resume with no name
+    on it is not worth drafting.
     """
+    header = settings.load().resume_header
+    if not header.name:
+        raise NoResumeHeader("Add the name and contact line for your resumes in "
+                             "Settings → Profile & fact bank first.")
     db.init()                                    # ensure schema + grounding migration
     job = db.get_job(job_id)
     draft = draft_structured(job)
@@ -188,9 +194,9 @@ def tailor_job(job_id: int) -> TailorResult:
     # Fit to exactly one page (scale spacing/font, trim only if needed). Uses the
     # portable estimator — no Word/LibreOffice required. Save + render the FITTED
     # draft so the preview matches the .docx.
-    fitted, style, est, fit_notes = fit_to_one_page(draft)
+    fitted, style, est, fit_notes = fit_to_one_page(draft, header)
     resume_id, version, json_path = db.save_resume(job_id, fitted, grounding=grounding)
-    docx_path = render(fitted, job_id, version, style=style)   # deterministic deliverable
+    docx_path = render(fitted, header, job_id, version, style=style)   # deterministic deliverable
     return TailorResult(
         job_id=job_id, resume_id=resume_id, version=version,
         draft=fitted, grounding=grounding,
@@ -198,27 +204,3 @@ def tailor_job(job_id: int) -> TailorResult:
         pages=est["pages"], fill_pct=est["fill_pct"], fit_notes=fit_notes,
     )
 
-
-if __name__ == "__main__":
-    # Run one real job end to end. From the project root:
-    #   python -m stages.tailor            # top-fit job
-    #   python -m stages.tailor <job_id>   # a specific job
-    if len(sys.argv) > 1:
-        _jid = int(sys.argv[1])
-    else:
-        _jobs = db.all_jobs()
-        if not _jobs:
-            raise SystemExit("No jobs in the DB. Run the pipeline first.")
-        _jid = _jobs[0]["id"]
-        print(f"No job id given; using top-fit job {_jid}: "
-              f"{_jobs[0]['company']} - {_jobs[0]['title']}\n")
-    _result = tailor_job(_jid)
-    _g = _result.grounding
-    _ok = len(_g.claims) - len(_g.flagged)
-    print(f"Drafted resume v{_result.version} (pending)")
-    print(f"  docx:    {_result.docx_path}")
-    print(f"  fit:     ~{_result.fill_pct}% of {_result.pages} page(s)"
-          + (f"  (trimmed: {'; '.join(_result.fit_notes)})" if _result.fit_notes else ""))
-    print(f"Grounding: {_ok}/{len(_g.claims)} claims supported.")
-    for _c in _g.flagged:
-        print(f"  [FLAG] {_c.claim}")

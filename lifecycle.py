@@ -43,10 +43,6 @@ never at import. If arming happened on import, then `import lifecycle` inside a
 pytest run would start a thread that sees zero connections, waits out the grace,
 and shuts the test process down — a test suite that kills itself. Arming is an
 explicit act of the one caller that owns a server.
-
-LEARN: event-driven vs polled liveness, pure functions at the core of a risky
-       decision, why grace periods exist, daemon threads and cooperative
-       shutdown, monotonic vs wall-clock time.
 """
 from __future__ import annotations
 

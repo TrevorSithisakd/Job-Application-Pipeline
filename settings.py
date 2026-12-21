@@ -17,13 +17,9 @@ place that already existed is less to explain and less to get wrong.
 Reads are NOT cached. The web app edits these at runtime, and a cached copy would
 serve stale config until restart — which is the whole problem this module exists
 to fix. The files are a few KB; a read per call is free next to an LLM round trip.
-
-LEARN: configuration vs secrets, validated settings boundaries, why import-time
-       constants make software unconfigurable.
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 from dataclasses import dataclass
@@ -155,12 +151,6 @@ def _write_env(values: dict[str, str], remove: tuple[str, ...] = ()) -> None:
     for name in remove:
         os.environ.pop(name, None)
 
-    # Drop llm.py's cached client. llm also keys its cache on (url, key), so
-    # this is belt and braces. Imported here, not at module top: settings.py
-    # must stay importable without a configured provider (api.py imports it at boot).
-    import llm
-    llm.reset_client()
-
 
 def normalize_base_url(raw: str) -> str:
     """Validate and tidy a provider URL, or raise ProviderConfigError.
@@ -242,25 +232,6 @@ def set_provider(base_url: str, key: str) -> None:
     _write_env({URL_NAME: url, KEY_NAME: key}, remove=(LEGACY_KEY_NAME,))
 
 
-def set_api_key(key: str) -> None:
-    """Change the key for the CURRENT provider, keeping its URL.
-
-    With no URL configured yet (a fresh install, or a legacy DeepSeek-only one),
-    the current provider is DeepSeek, because that is all this app used to
-    support. The URL is then written explicitly, so the key is never left
-    without a destination.
-
-    Goes through resolve_provider() rather than reading the env vars directly,
-    so it applies exactly the same rules, including loading .env first. (Reading
-    os.environ alone missed a URL that existed only in the file, and silently
-    re-pointed the new key at DeepSeek.) A broken config (key with no URL)
-    raises here too: guessing the destination is the one thing this must not do.
-    """
-    current = resolve_provider()
-    url = current.base_url if current else DEEPSEEK_BASE_URL
-    set_provider(url, key)
-
-
 def api_key_status() -> dict:
     """What the Settings pane shows about the provider: whether a key is set, a
     masked preview, where it came from, and which URL it goes to. Never returns
@@ -331,7 +302,7 @@ def set_fact_bank(content: str) -> int:
 # --- first-run setup gate ----------------------------------------------------
 
 def required_items() -> dict[str, bool]:
-    """Which of the four things the wizard insists on are in place RIGHT NOW.
+    """Which things the wizard insists on are in place RIGHT NOW.
 
     A document counts only if it has real content AND differs from its shipped
     template: seed.ensure_files() copies the example in on first boot, so "the
@@ -349,6 +320,7 @@ def required_items() -> dict[str, bool]:
         "key": api_key_status()["configured"],
         "profile": filled_in(get_profile()),
         "fact_bank": filled_in(get_fact_bank()),
+        "resume_header": bool(load().resume_header.name),
         "gmail": ingest.credentials_ready(),
     }
 
@@ -407,10 +379,6 @@ DEFAULT_SOURCES = [
 ]
 
 
-def default_sources() -> list[EmailSource]:
-    return [EmailSource(value=v, origin="default") for v in DEFAULT_SOURCES]
-
-
 def sender_values() -> list[str]:
     """The enabled senders for the Gmail query, falling back to the built-in list.
 
@@ -426,15 +394,11 @@ def sender_values() -> list[str]:
 def set_sources(sources: list[EmailSource]) -> AppSettings:
     """Replace the sender list, de-duplicated by normalised value (first wins, so
     the order the UI sent them in is preserved)."""
-    seen: set[str] = set()
-    unique: list[EmailSource] = []
+    unique: dict[str, EmailSource] = {}
     for src in sources:
-        if src.value in seen:
-            continue
-        seen.add(src.value)
-        unique.append(src)
+        unique.setdefault(src.value, src)
 
     s = load()
-    s.email_sources = unique
+    s.email_sources = list(unique.values())
     s.sources_configured = True
     return save(s)

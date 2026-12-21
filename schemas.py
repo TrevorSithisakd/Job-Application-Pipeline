@@ -3,8 +3,6 @@
 Validation = parsing raw LLM JSON into one of these models. If it doesn't
 parse, the output is rejected/retried. This is your first line of defence
 against garbage rows and fabrication.
-
-LEARN: pydantic v2 (BaseModel, Field constraints, Literal enums, Optional).
 """
 from __future__ import annotations
 from datetime import date
@@ -53,9 +51,8 @@ class FitScore(BaseModel):
 
 # --- TAILOR stage (stage 4) -------------------------------------------------
 # These model the CONTENT of a resume, not its layout. Each field is typed so
-# the deterministic renderer (Phase C) can format it distinctly, and each bullet
-# is a discrete string so the grounding check (Phase B) can verify claims one at
-# a time. The LLM selects and rewords from the fact bank into this shape; Python
+# the deterministic renderer can format it distinctly, and each bullet is a
+# discrete string so the grounding check can verify claims one at a time. The LLM selects and rewords from the fact bank into this shape; Python
 # renders and enforces one page. Never let the model emit layout.
 
 class ResumeProject(BaseModel):
@@ -71,7 +68,7 @@ class ResumeProject(BaseModel):
 
 
 class ExpItem(BaseModel):
-    """One experience row (tutoring, retail). Distinct from ResumeProject:
+    """One experience row (a job, a volunteer role). Distinct from ResumeProject:
     experience has no stack/url/angle and fewer bullets."""
     role: str
     org: str
@@ -89,8 +86,8 @@ class SkillLine(BaseModel):
 
 class ResumeDraft(BaseModel):
     """Produced by the TAILOR stage — a structured, tailored, fact-grounded
-    resume. Rendered deterministically to docx (Phase C); never approved until
-    the grounding check (Phase B) and a human both pass."""
+    resume. Rendered deterministically to docx; never approved until the
+    grounding check and a human both pass."""
     tagline: str                                 # role focus under the name
     profile: str                                 # 3-4 lines, tailored to the JD
     projects: list[ResumeProject] = Field(min_length=1)
@@ -293,6 +290,18 @@ class ArchiveSettings(BaseModel):
     auto_archive_rejected_days: int = Field(ge=0, le=3650)
 
 
+class ResumeHeader(BaseModel):
+    """The name and contact line printed at the top of every resume. Typed in
+    by you, never written by the model, so a phone number can't be paraphrased."""
+    name: str = ""
+    contact: str = ""                                     # e.g. "email · phone · city"
+
+    @field_validator("name", "contact")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        return v.strip()
+
+
 class AppSettings(BaseModel):
     """The whole settings document, persisted as data/settings.json. The API key
     and the URL it is sent to are deliberately NOT here: they live together in
@@ -309,6 +318,7 @@ class AppSettings(BaseModel):
     # token), because that deserves a banner, not a locked-out board.
     setup_completed: bool = False
     auto_archive_rejected_days: int = Field(default=20, ge=0, le=3650)
+    resume_header: ResumeHeader = Field(default_factory=ResumeHeader)
 
     def enabled_sources(self) -> list[str]:
         return [s.value for s in self.email_sources if s.enabled]

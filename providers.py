@@ -10,13 +10,10 @@ The profile is chosen from the URL's HOST, i.e. the provider the request is
 actually going to. It is never stored separately, so it cannot drift out of
 step with the URL the key is paired with (see settings.resolve_provider).
 
-Chunk C adds the preset list (labels, URLs, default models) for the Settings
-dropdown alongside this. v1.1 adds Anthropic through its own SDK, not here:
+The preset list for the Settings dropdown lives below. v1.1 adds Anthropic
+through its own SDK, not here:
 its OpenAI-compatible endpoint rejects json_object mode and temperature < 1 on
 current models (checked against Anthropic's docs, 2026-12-10).
-
-LEARN: data-driven configuration, why behaviour differences belong in data
-       rather than in if/else chains spread through the code.
 """
 from __future__ import annotations
 

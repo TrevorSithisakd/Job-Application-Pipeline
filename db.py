@@ -1,8 +1,4 @@
-"""SQLite = single source of truth. Three tables, foreign keys, idempotent writes.
-
-LEARN: SQL basics, schema design, foreign keys, the sqlite3 module,
-       idempotency (why upsert on email_id stops duplicate rows on re-runs).
-"""
+"""SQLite = single source of truth. Three tables, foreign keys, idempotent writes."""
 from __future__ import annotations
 import json
 import re
@@ -47,8 +43,22 @@ CREATE TABLE IF NOT EXISTS processed_emails (
 """
 
 
+def _conn() -> sqlite3.Connection:
+    """A connection whose rows read as dicts (row["col"]) and as tuples (row[0])."""
+    c = sqlite3.connect(DB_PATH)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def _next_version(c: sqlite3.Connection, job_id: int) -> int:
+    """Next resume version for a job; tailored and uploaded versions share it.
+    COALESCE handles the first one (MAX over zero rows is NULL)."""
+    return c.execute("SELECT COALESCE(MAX(version), 0) + 1 FROM resumes WHERE job_id = ?",
+                     (job_id,)).fetchone()[0]
+
+
 def init() -> None:
-    with sqlite3.connect(DB_PATH) as c:
+    with _conn() as c:
         c.executescript(SCHEMA)
         _migrate(c)
 
@@ -56,7 +66,7 @@ def init() -> None:
 def _migrate(c: sqlite3.Connection) -> None:
     """Bring an older DB up to the current schema. SQLite has no 'ADD COLUMN IF
     NOT EXISTS', so we check PRAGMA first — this keeps init() idempotent."""
-    # resumes: grounding columns (Phase B).
+    # resumes: grounding columns.
     cols = {row[1] for row in c.execute("PRAGMA table_info(resumes)").fetchall()}
     if "grounded" not in cols:
         c.execute("ALTER TABLE resumes ADD COLUMN grounded INTEGER")
@@ -127,7 +137,7 @@ def upsert_job(email_id: str, job: Job) -> int:
     id (needed by set_fit and the resume stage).
     """
     dedup_key = _dedup_key(job)
-    with sqlite3.connect(DB_PATH) as c:
+    with _conn() as c:
         c.execute(
             """
             INSERT INTO jobs (email_id, dedup_key, source, company, title, jd_text,
@@ -162,7 +172,7 @@ def upsert_job(email_id: str, job: Job) -> int:
 
 def is_email_processed(email_id: str) -> bool:
     """True if ingest already handled this Gmail message on an earlier run."""
-    with sqlite3.connect(DB_PATH) as c:
+    with _conn() as c:
         row = c.execute("SELECT 1 FROM processed_emails WHERE email_id = ?",
                         (email_id,)).fetchone()
     return row is not None
@@ -171,7 +181,7 @@ def is_email_processed(email_id: str) -> bool:
 def mark_email_processed(email_id: str, jobs_found: int) -> None:
     """Record that this email is done. Upsert, so marking twice is harmless —
     a previously-failed email that succeeds on a later run just gets refreshed."""
-    with sqlite3.connect(DB_PATH) as c:
+    with _conn() as c:
         c.execute(
             """
             INSERT INTO processed_emails (email_id, jobs_found) VALUES (?, ?)
@@ -185,7 +195,7 @@ def mark_email_processed(email_id: str, jobs_found: int) -> None:
 
 def set_fit(job_id: int, fit: FitScore) -> None:
     """Write the fit-score results onto an existing job row."""
-    with sqlite3.connect(DB_PATH) as c:
+    with _conn() as c:
         c.execute(
             "UPDATE jobs SET fit_score = ?, fit_rationale = ?, track = ?, "
             "missing_keywords = ? WHERE id = ?",
@@ -210,7 +220,7 @@ def set_status(job_id: int, status: str) -> None:
 def set_status_many(ids: list[int], status: str) -> int:
     if not ids:
         return 0
-    with sqlite3.connect(DB_PATH) as c:
+    with _conn() as c:
         cur = c.execute(
             "UPDATE jobs SET status_changed_at = CASE WHEN status IS ? "
             "THEN status_changed_at ELSE ? END, status = ? "
@@ -222,7 +232,7 @@ def set_status_many(ids: list[int], status: str) -> int:
 def archive_jobs(ids: list[int], now: datetime | None = None) -> int:
     if not ids:
         return 0
-    with sqlite3.connect(DB_PATH) as c:
+    with _conn() as c:
         cur = c.execute(
             f"UPDATE jobs SET archived_at = ? WHERE archived_at IS NULL "
             f"AND id IN ({_placeholders(ids)})",
@@ -233,7 +243,7 @@ def archive_jobs(ids: list[int], now: datetime | None = None) -> int:
 def unarchive_jobs(ids: list[int]) -> int:
     if not ids:
         return 0
-    with sqlite3.connect(DB_PATH) as c:
+    with _conn() as c:
         cur = c.execute(
             f"UPDATE jobs SET archived_at = NULL, status_changed_at = ? "
             f"WHERE archived_at IS NOT NULL AND id IN ({_placeholders(ids)})",
@@ -249,7 +259,7 @@ def sweep_rejected(days: int, now: datetime | None = None) -> int:
         cutoff = _utc_stamp(now - timedelta(days=days))
     except OverflowError:
         return 0
-    with sqlite3.connect(DB_PATH) as c:
+    with _conn() as c:
         cur = c.execute(
             "UPDATE jobs SET archived_at = ? WHERE status = 'rejected' "
             "AND archived_at IS NULL "
@@ -260,7 +270,7 @@ def sweep_rejected(days: int, now: datetime | None = None) -> int:
 
 def stats() -> dict:
     """Aggregate counts for the board's health strip."""
-    with sqlite3.connect(DB_PATH) as c:
+    with _conn() as c:
         j = c.execute(
             "SELECT COUNT(*), COUNT(fit_score), MAX(fit_score) FROM jobs "
             "WHERE archived_at IS NULL"
@@ -278,8 +288,7 @@ def stats() -> dict:
 
 def all_jobs(archived: bool = False) -> list[dict]:
     """Every job as a dict, best fit first (unscored rows sink to the bottom)."""
-    with sqlite3.connect(DB_PATH) as c:
-        c.row_factory = sqlite3.Row  # rows behave like dicts instead of tuples
+    with _conn() as c:
         rows = c.execute(
             "SELECT j.*, "
             "(SELECT COUNT(*) FROM resumes r WHERE r.job_id = j.id) AS resume_count, "
@@ -300,8 +309,7 @@ def get_job(job_id: int) -> Job:
     fit-score fields don't leak in. pydantic parses the ISO deadline text back
     into a date.
     """
-    with sqlite3.connect(DB_PATH) as c:
-        c.row_factory = sqlite3.Row
+    with _conn() as c:
         row = c.execute(
             "SELECT source, company, title, jd_text, location, salary, deadline, url "
             "FROM jobs WHERE id = ?",
@@ -317,8 +325,8 @@ def save_resume(job_id: int, draft: ResumeDraft,
     """Persist a tailored draft as a new pending version. Returns
     (resume_id, version, json_path).
 
-    The structured JSON is the source of truth — the renderer (Phase C) and
-    grounding check (Phase B) reload it, so we store that, not a rendered file.
+    The structured JSON is the source of truth — the renderer and grounding
+    check reload it, so we store that, not a rendered file.
     version auto-increments per job, so re-tailoring never clobbers a prior
     draft. Rows land approved=0; the dashboard flips that after human review.
 
@@ -328,12 +336,8 @@ def save_resume(job_id: int, draft: ResumeDraft,
     """
     out_dir = RESUMES_DIR / str(job_id)
     out_dir.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(DB_PATH) as c:
-        # COALESCE handles the first draft for a job (MAX over zero rows is NULL).
-        version = c.execute(
-            "SELECT COALESCE(MAX(version), 0) + 1 FROM resumes WHERE job_id = ?",
-            (job_id,),
-        ).fetchone()[0]
+    with _conn() as c:
+        version = _next_version(c, job_id)
         json_path = out_dir / f"v{version}.json"
         # Write the file before the row: a failed write leaves no dangling row.
         json_path.write_text(draft.model_dump_json(indent=2), encoding="utf-8")
@@ -357,16 +361,14 @@ def save_resume(job_id: int, draft: ResumeDraft,
 
 def get_job_row(job_id: int) -> dict | None:
     """The full job row as a dict (all columns, incl. fit score + JD), or None."""
-    with sqlite3.connect(DB_PATH) as c:
-        c.row_factory = sqlite3.Row
+    with _conn() as c:
         row = c.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
         return dict(row) if row else None
 
 
 def resumes_for_job(job_id: int) -> list[dict]:
     """Every resume version for a job, newest first (no heavy grounding_json)."""
-    with sqlite3.connect(DB_PATH) as c:
-        c.row_factory = sqlite3.Row
+    with _conn() as c:
         rows = c.execute(
             "SELECT id, job_id, version, file_path, approved, grounded, source, "
             "created_at FROM resumes WHERE job_id = ? ORDER BY version DESC",
@@ -377,15 +379,14 @@ def resumes_for_job(job_id: int) -> list[dict]:
 
 def get_resume(resume_id: int) -> dict | None:
     """One resume row (all columns, incl. grounding_json), or None."""
-    with sqlite3.connect(DB_PATH) as c:
-        c.row_factory = sqlite3.Row
+    with _conn() as c:
         row = c.execute("SELECT * FROM resumes WHERE id = ?", (resume_id,)).fetchone()
         return dict(row) if row else None
 
 
 def set_approved(resume_id: int, approved: bool = True) -> None:
     """Flip a resume's approval flag — the human gate, driven from the UI."""
-    with sqlite3.connect(DB_PATH) as c:
+    with _conn() as c:
         c.execute("UPDATE resumes SET approved = ? WHERE id = ?",
                   (1 if approved else 0, resume_id))
 
@@ -396,11 +397,8 @@ def save_uploaded_resume(job_id: int, data: bytes, ext: str = ".docx") -> tuple[
     stay null since there's nothing to fact-check. Returns (resume_id, version)."""
     out_dir = RESUMES_DIR / str(job_id)
     out_dir.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(DB_PATH) as c:
-        version = c.execute(
-            "SELECT COALESCE(MAX(version), 0) + 1 FROM resumes WHERE job_id = ?",
-            (job_id,),
-        ).fetchone()[0]
+    with _conn() as c:
+        version = _next_version(c, job_id)
         path = out_dir / f"v{version}{ext}"
         path.write_bytes(data)
         cur = c.execute(
@@ -411,16 +409,12 @@ def save_uploaded_resume(job_id: int, data: bytes, ext: str = ".docx") -> tuple[
         return cur.lastrowid, version
 
 
-def delete_job(job_id: int) -> None:
-    """Delete a job, its resume rows, and its rendered resume files on disk."""
-    delete_jobs([job_id])
-
-
 def delete_jobs(ids: list[int]) -> int:
+    """Delete jobs, their resume rows, and their resume files on disk."""
     if not ids:
         return 0
     marks = _placeholders(ids)
-    with sqlite3.connect(DB_PATH) as c:
+    with _conn() as c:
         c.execute(f"DELETE FROM resumes WHERE job_id IN ({marks})", ids)
         deleted = c.execute(f"DELETE FROM jobs WHERE id IN ({marks})", ids).rowcount
     for job_id in ids:
@@ -433,5 +427,5 @@ def delete_jobs(ids: list[int]) -> int:
 def set_jd_text(job_id: int, jd_text: str) -> None:
     """Replace a job's description. Alert emails only carry a teaser, so the user
     pastes the full JD from the posting before tailoring; this stores it."""
-    with sqlite3.connect(DB_PATH) as c:
+    with _conn() as c:
         c.execute("UPDATE jobs SET jd_text = ? WHERE id = ?", (jd_text, job_id))

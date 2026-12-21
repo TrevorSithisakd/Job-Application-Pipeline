@@ -130,12 +130,6 @@ def test_credentials_points_at_the_app_dir_when_nothing_exists(tmp_path):
 
 # --- module-level wiring -----------------------------------------------------
 
-def test_root_is_an_alias_of_app_dir():
-    """Existing code does `from paths import ROOT` to find frontend/; it must
-    keep meaning "where the code lives", not "where the data lives"."""
-    assert paths.ROOT == paths.APP_DIR
-
-
 def test_user_data_paths_live_under_data_dir():
     data_dir = paths.DATA_DIR
     assert paths.DB_PATH == data_dir / "applications.db"
