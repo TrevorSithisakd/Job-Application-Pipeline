@@ -4,8 +4,8 @@ FastAPI does two jobs: expose the pipeline as a JSON API under /api/*, and serve
 the static frontend (frontend/) at the root. The custom HTML/CSS/JS front end
 talks to these endpoints with fetch(); nothing here knows about presentation.
 
-Run it via the launcher (run_app.py), or directly:
-    python -m uvicorn api:app --reload
+Run it via the launcher (python -m jobpipe), or directly:
+    python -m uvicorn jobpipe.api:app --reload
 """
 from __future__ import annotations
 import copy
@@ -23,11 +23,8 @@ from fastapi import (FastAPI, File, HTTPException, UploadFile, WebSocket,
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 
-import db
-import providers
-import seed
-import settings
-from paths import APP_DIR
+from jobpipe import __version__, db, providers, seed, settings
+from jobpipe.paths import APP_DIR
 
 # Copy the example profile / fact bank into place on a fresh install, as a
 # template for Setup to show. A no-op once you have your own.
@@ -37,12 +34,11 @@ from paths import APP_DIR
 # so the app boots either way.
 seed.ensure_files()
 
-import llm
-import pipeline
-from schemas import (ArchiveSettings, BulkJobAction, EmailSource, Job,
+from jobpipe import llm, pipeline
+from jobpipe.schemas import (ArchiveSettings, BulkJobAction, EmailSource, Job,
                      JobPreferences, ResumeHeader, ScoringRubric, StatusUpdate)
-from stages import factbank, fitscore, ingest
-from stages.tailor import NoResumeHeader, tailor_job
+from jobpipe.stages import factbank, fitscore, ingest
+from jobpipe.stages.tailor import NoResumeHeader, tailor_job
 
 db.init()          # schema + grounding migration
 
@@ -84,7 +80,7 @@ def health() -> dict:
     """Identifies THIS app on the port. The launcher double-click check needs to
     tell "Job Pipeline is already running, just open a tab" apart from "something
     else owns port 8000", and only a reply we recognise proves the difference."""
-    return {"app": "job-pipeline", "ok": True}
+    return {"app": "job-pipeline", "ok": True, "version": __version__}
 
 
 @app.get("/api/stats")
@@ -377,6 +373,7 @@ def get_settings() -> dict:
     profile = settings.get_profile()
     fact_bank = settings.get_fact_bank()
     return {
+        "version": __version__,
         "key": settings.api_key_status(),
         "provider": _provider_summary(),
         "presets": [asdict(p) for p in providers.PRESETS],
@@ -428,7 +425,7 @@ def complete_setup() -> dict:
 
 @app.get("/api/auth/google/start")
 def google_start(return_to: str = "settings") -> RedirectResponse:
-    import google_auth
+    from jobpipe import google_auth
     try:
         url = google_auth.start(return_to)
     except FileNotFoundError as e:
@@ -447,7 +444,7 @@ def google_callback(state: str = "", code: str = "", error: str = "") -> Redirec
     a `#/welcome?gmail=ok` would leave the page unable to tell success from
     failure without parsing the fragment itself.
     """
-    import google_auth
+    from jobpipe import google_auth
     if error:                      # the user pressed Cancel, or Google refused
         return RedirectResponse(f"/?gmail=error#/{google_auth.return_target(state)}", 302)
     try:
@@ -697,7 +694,7 @@ async def lifecycle_ws(websocket: WebSocket) -> None:
     """One connection per open tab. Nothing is ever sent over it in either
     direction — the connection's existence IS the message. receive_text() is
     here only because something must await the socket to notice it closing."""
-    import lifecycle
+    from jobpipe import lifecycle
     await websocket.accept()
     lifecycle.connect()
     try:
@@ -717,7 +714,7 @@ def lifecycle_quit() -> dict:
     so the response to this call is itself delivered before the process ends.
     Refused while an ingest/rescore/scan runs ("reason": "busy"): those run in
     daemon threads, which the process exit would kill partway through."""
-    import lifecycle
+    from jobpipe import lifecycle
     reason = lifecycle.quit_now()
     return {"stopping": reason == "stopping", "reason": reason}
 

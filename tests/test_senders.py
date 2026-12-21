@@ -9,10 +9,10 @@ from __future__ import annotations
 
 import pytest
 
-import settings
-from schemas import (EmailSource, FactBankDoc, FactItem, FactSection,
+from jobpipe import settings
+from jobpipe.schemas import (EmailSource, FactBankDoc, FactItem, FactSection,
                      SenderClassification, SenderVerdict)
-from stages import factbank, ingest
+from jobpipe.stages import factbank, ingest
 
 
 # --- fake Gmail --------------------------------------------------------------
@@ -196,14 +196,14 @@ def test_classification_failure_degrades_to_unknown(monkeypatch, gmail):
 
 def test_llm_classify_parses_verdicts(monkeypatch):
     monkeypatch.setattr(ingest, "_llm_classify", ingest._llm_classify)
-    import stages.ingest as ing
+    import jobpipe.stages.ingest as ing
 
     def fake_structured(system, user, schema, **kw):
         assert schema is SenderClassification
         return SenderClassification(verdicts=[
             SenderVerdict(domain="  Acme-Hiring.IO  ", is_job_alert=True)])
 
-    monkeypatch.setattr("llm.call_structured", fake_structured)
+    monkeypatch.setattr("jobpipe.llm.call_structured", fake_structured)
     out = ing._llm_classify([{"domain": "acme-hiring.io", "address": "a@b.c",
                               "sample_subjects": []}])
     assert out == {"acme-hiring.io": True}, "domain should be normalised for lookup"

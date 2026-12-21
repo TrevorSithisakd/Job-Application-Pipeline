@@ -15,14 +15,13 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-import db
-import settings
-from paths import FACT_BANK_FILE
-from schemas import (Job, ResumeDraft, GroundingReport, GroundingResult,
+from jobpipe import db, settings
+from jobpipe.paths import FACT_BANK_FILE
+from jobpipe.schemas import (Job, ResumeDraft, GroundingReport, GroundingResult,
                      GroundedClaim)
-from llm import call_structured
-from stages.render import render
-from stages.fillcheck import fit_to_one_page
+from jobpipe.llm import call_structured
+from jobpipe.stages.render import render
+from jobpipe.stages.fillcheck import fit_to_one_page
 
 
 def fact_bank() -> str:

@@ -11,10 +11,9 @@ from __future__ import annotations
 
 import pytest
 
-import db
-import pipeline
-from schemas import FitScore, Job
-from stages import extract, fitscore, ingest
+from jobpipe import db, pipeline
+from jobpipe.schemas import FitScore, Job
+from jobpipe.stages import extract, fitscore, ingest
 
 
 def _job(title: str, company: str = "Co") -> Job:

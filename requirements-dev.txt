@@ -1,8 +1,0 @@
-# Dev tooling: NOT needed to run the app.
--r requirements.txt
-
-pytest>=8
-httpx                # FastAPI TestClient (tests/test_api_settings.py)
-pyinstaller          # builds the Windows .exe (python build_exe.py). Build-time
-                     # only: nothing imports it at runtime.
-

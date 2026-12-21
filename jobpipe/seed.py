@@ -16,7 +16,7 @@ BEFORE importing those.
 """
 from __future__ import annotations
 
-from paths import APP_DIR, PROFILE_FILE, FACT_BANK_FILE
+from jobpipe.paths import APP_DIR, PROFILE_FILE, FACT_BANK_FILE
 
 # The templates are shipped WITH THE CODE (read-only inside a packaged build),
 # while the copies they seed live in the user's writable data directory. Before

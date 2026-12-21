@@ -18,8 +18,8 @@ import time
 
 import pytest
 
-import lifecycle
-from lifecycle import GRACE_DISCONNECT, GRACE_STARTUP, should_exit
+from jobpipe import lifecycle, paths
+from jobpipe.lifecycle import GRACE_DISCONNECT, GRACE_STARTUP, should_exit
 
 
 BOOT = 1_000.0                            # arbitrary "process started" stamp
@@ -261,7 +261,7 @@ def test_an_open_tab_is_counted_and_a_closed_one_is_not():
     """The whole liveness signal in one test: connecting increments, and leaving
     the `with` block (which closes the socket) decrements again."""
     from fastapi.testclient import TestClient
-    import api
+    from jobpipe import api
 
     lifecycle._reset()
     with TestClient(api.app) as client:
@@ -272,7 +272,7 @@ def test_an_open_tab_is_counted_and_a_closed_one_is_not():
 
 def test_two_tabs_are_counted_separately():
     from fastapi.testclient import TestClient
-    import api
+    from jobpipe import api
 
     lifecycle._reset()
     with TestClient(api.app) as client:
@@ -287,7 +287,7 @@ def test_quit_is_harmless_when_nothing_armed_it():
     """Under pytest no server is armed, so the endpoint must report that rather
     than raising — the same path a stray request would take."""
     from fastapi.testclient import TestClient
-    import api
+    from jobpipe import api
 
     with TestClient(api.app) as client:
         assert client.post("/api/lifecycle/quit").json() == {"stopping": False, "reason": "not-running"}
@@ -295,7 +295,7 @@ def test_quit_is_harmless_when_nothing_armed_it():
 
 def test_quit_stops_an_armed_server():
     from fastapi.testclient import TestClient
-    import api
+    from jobpipe import api
 
     server = StubServer()
     lifecycle.arm(server, lambda: False, interval=10)   # long interval: the
@@ -306,7 +306,7 @@ def test_quit_stops_an_armed_server():
 
 def test_quit_endpoint_reports_busy_and_keeps_running():
     from fastapi.testclient import TestClient
-    import api
+    from jobpipe import api
 
     server = StubServer()
     lifecycle.register(server, lambda: True)
@@ -325,9 +325,8 @@ def test_the_page_actually_opens_the_lifecycle_socket():
     invisible until someone packages the app and watches Task Manager.
     """
     import re
-    from pathlib import Path
 
-    page = (Path(__file__).resolve().parents[1] / "frontend" / "index.html").read_text(encoding="utf-8")
+    page = (paths.APP_DIR / "frontend" / "index.html").read_text(encoding="utf-8")
     assert "function openLifeline()" in page
     assert re.search(r"^\s*openLifeline\(\);", page, re.M), \
         "openLifeline() is defined but never called — the app can never auto-exit"

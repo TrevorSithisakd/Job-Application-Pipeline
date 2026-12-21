@@ -1,8 +1,7 @@
 """ORCHESTRATOR — wires the four stages end to end. This is the `run one command`."""
 from __future__ import annotations
-import db
-import settings
-from stages import ingest, extract, fitscore
+from jobpipe import db, settings
+from jobpipe.stages import ingest, extract, fitscore
 
 
 def run(days: int = 7, progress: dict | None = None) -> dict:
@@ -71,7 +70,7 @@ def run(days: int = 7, progress: dict | None = None) -> dict:
         progress.update(scored=scored, skipped=skipped, message="done")
     print(f"\nRun complete. {scored} scored, {skipped} skipped, "
           f"{already_seen} emails already processed.")
-    print("Open the app: python run_app.py")
+    print("Open the app: python -m jobpipe")
     return {"scored": scored, "skipped": skipped, "already_seen": already_seen,
             "archived": archived}
 

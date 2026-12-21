@@ -14,12 +14,7 @@ import openai
 import pytest
 from fastapi.testclient import TestClient
 
-import api
-import db
-import llm
-import providers
-import paths
-import settings
+from jobpipe import api, db, llm, paths, providers, settings
 
 
 @pytest.fixture

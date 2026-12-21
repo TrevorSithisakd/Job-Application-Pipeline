@@ -6,8 +6,8 @@ import shutil
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from paths import DB_PATH, RESUMES_DIR
-from schemas import Job, FitScore, ResumeDraft, GroundingResult
+from jobpipe.paths import DB_PATH, RESUMES_DIR
+from jobpipe.schemas import Job, FitScore, ResumeDraft, GroundingResult
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (

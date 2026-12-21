@@ -5,14 +5,9 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi.testclient import TestClient
 
-import api
-import db
-import llm
-import paths
-import pipeline
-import settings
-from schemas import FitScore, Job
-from stages import extract, fitscore, ingest
+from jobpipe import api, db, llm, paths, pipeline, settings
+from jobpipe.schemas import FitScore, Job
+from jobpipe.stages import extract, fitscore, ingest
 
 
 @pytest.fixture

@@ -12,11 +12,10 @@ from __future__ import annotations
 
 import pytest
 
-import paths
-import settings
-from schemas import (AppSettings, EmailSource, JobPreferences, RubricDimension,
+from jobpipe import paths, settings
+from jobpipe.schemas import (AppSettings, EmailSource, JobPreferences, RubricDimension,
                      ScoringRubric)
-from stages import fitscore
+from jobpipe.stages import fitscore
 
 
 @pytest.fixture(autouse=True)
@@ -189,7 +188,7 @@ def test_env_path_has_exactly_one_binding(temp_settings, monkeypatch):
     quietly read a live key and passed for the wrong reason on a machine that had
     one. Writing through settings must be visible to llm, and only there.
     """
-    import llm
+    from jobpipe import llm
 
     def clear_env():
         for name in ("LLM_API_KEY", "LLM_BASE_URL", "DEEPSEEK_API_KEY"):
@@ -315,7 +314,7 @@ def test_off_list_track_is_coerced_to_none(monkeypatch, tmp_path):
     """FitScore.track can no longer be a Literal (tracks are configurable), so
     fitscore validates it instead. An invented category would fragment the
     board's grouping, so it falls back to "none"."""
-    from schemas import FitScore, Job
+    from jobpipe.schemas import FitScore, Job
 
     s = AppSettings()
     s.preferences = JobPreferences(tracks=["ml-engineer"])
@@ -329,7 +328,7 @@ def test_off_list_track_is_coerced_to_none(monkeypatch, tmp_path):
 
 
 def test_configured_track_survives_and_is_normalised(monkeypatch):
-    from schemas import FitScore, Job
+    from jobpipe.schemas import FitScore, Job
 
     s = AppSettings()
     s.preferences = JobPreferences(tracks=["ML-Engineer"])

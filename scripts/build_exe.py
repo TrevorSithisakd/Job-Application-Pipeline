@@ -1,4 +1,4 @@
-"""Build the Windows app: `python build_exe.py`.
+"""Build the Windows app: `python scripts/build_exe.py`.
 
 Produces `dist/JobPipeline/JobPipeline.exe` and zips that folder into
 `JobPipeline-win64.zip`, which is the single file you send to a friend.
@@ -15,7 +15,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent          # the checkout
 DIST = ROOT / "dist" / "JobPipeline"
 ZIP_BASE = ROOT / "JobPipeline-win64"
 
@@ -25,7 +25,7 @@ def main() -> int:
         import PyInstaller  # noqa: F401
     except ImportError:
         print("PyInstaller is not installed. Run:\n"
-              "  .\\job_pipe_env\\Scripts\\python.exe -m pip install -r requirements-dev.txt")
+              "  python -m pip install -r requirements-dev.txt")
         return 1
 
     if not (ROOT / "credentials.json").exists():
@@ -41,7 +41,7 @@ def main() -> int:
 
     print("Running PyInstaller…")
     result = subprocess.run(
-        [sys.executable, "-m", "PyInstaller", "--noconfirm", "jobpipe.spec"],
+        [sys.executable, "-m", "PyInstaller", "--noconfirm", "scripts/jobpipe.spec"],
         cwd=ROOT)
     if result.returncode != 0:
         print("PyInstaller failed — see the output above.")

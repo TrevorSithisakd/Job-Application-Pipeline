@@ -14,10 +14,10 @@ runtime, and an import-time constant cannot change without a restart.
 from __future__ import annotations
 import json
 
-import settings
-from paths import PROFILE_FILE
-from schemas import FitScore, Job, JobPreferences, ScoringRubric
-from llm import call_structured
+from jobpipe import settings
+from jobpipe.paths import PROFILE_FILE
+from jobpipe.schemas import FitScore, Job, JobPreferences, ScoringRubric
+from jobpipe.llm import call_structured
 
 
 def profile() -> str:

@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent          # the checkout
 BUILT_APP = ROOT / "dist" / "JobPipeline"
 BASE = "http://127.0.0.1:8000"
 LIVE_SEED_FILES = [".env", "token.json", "data/settings.json", "data/profile.md", "data/fact_bank.md"]
@@ -184,7 +184,7 @@ def check_live_tailor(report: Report, scratch: Path) -> None:
 
 def check_exits_when_last_tab_closes(process: subprocess.Popen, report: Report, launched_at: float) -> None:
     from websockets.sync.client import connect
-    import lifecycle
+    from jobpipe import lifecycle
     with connect("ws://127.0.0.1:8000/api/lifecycle/ws", open_timeout=10):
         time.sleep(1.0)
     closed_at = time.time()
@@ -224,7 +224,7 @@ def run(live: bool, keep: bool, app_dir: Path) -> int:
     report = Report()
     exe_source = app_dir / "JobPipeline.exe"
     if not exe_source.exists():
-        print(f"No build at {exe_source}. Run: python build_exe.py")
+        print(f"No build at {exe_source}. Run: python scripts/build_exe.py")
         return 2
     if port_in_use():
         print("Something is already answering on port 8000. Quit Job Pipeline first.")

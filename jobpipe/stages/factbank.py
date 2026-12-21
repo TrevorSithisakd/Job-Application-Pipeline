@@ -25,8 +25,8 @@ import io
 import json
 import re
 
-from schemas import FactBankDoc
-from llm import call_structured
+from jobpipe.schemas import FactBankDoc
+from jobpipe.llm import call_structured
 
 _SCHEMA = json.dumps(FactBankDoc.model_json_schema(), indent=2)
 

@@ -11,7 +11,7 @@ from google.auth.transport.requests import Request
 from google.auth.exceptions import RefreshError
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
-from paths import TOKEN_FILE
+from jobpipe.paths import TOKEN_FILE
 
 SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 
@@ -27,7 +27,7 @@ def _sender_query() -> str:
     api.py during boot; keeping the import inside the function avoids adding
     another import-time dependency to the startup path.
     """
-    import settings
+    from jobpipe import settings
     return " OR ".join(settings.sender_values())
 
 
@@ -337,8 +337,8 @@ Give exactly one verdict per domain you were given."""
 def _llm_classify(rows: list[dict]) -> dict[str, bool]:
   """One cheap-tier call for all undecided senders. Imported inside the function
   so this module stays importable on an install with no API key configured yet."""
-  from llm import call_structured
-  from schemas import SenderClassification
+  from jobpipe.llm import call_structured
+  from jobpipe.schemas import SenderClassification
 
   payload = [{"domain": r["domain"], "sender": r["address"],
               "subjects": r["sample_subjects"]} for r in rows]
@@ -352,7 +352,7 @@ def discover_senders(query: str = DEFAULT_AUDIT_QUERY,
                      max_messages: int = MAX_SCAN_MESSAGES,
                      progress: dict | None = None) -> list[dict]:
   """Scan + classify + mark what is already configured. The Setup pane's one call."""
-  import settings
+  from jobpipe import settings
 
   found = classify_senders(scan_senders(query, max_messages, progress=progress))
   configured = {s.value for s in settings.load().email_sources}

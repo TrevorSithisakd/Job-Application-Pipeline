@@ -11,8 +11,8 @@ company + title (see db._dedup_key), since boards repost a role under new URLs.
 """
 from __future__ import annotations
 import json
-from schemas import Job, JobList
-from llm import call_structured
+from jobpipe.schemas import Job, JobList
+from jobpipe.llm import call_structured
 
 # The model cannot match a schema it has never seen. Generating this from the
 # pydantic model (rather than hand-writing the field list) means the prompt can

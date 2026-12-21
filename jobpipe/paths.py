@@ -10,14 +10,14 @@ Two anchors, not one. Once this ships as a PyInstaller .exe, "where the code
 lives" and "where the data lives" stop being the same directory:
 
   APP_DIR  — read-only bundled resources: frontend/, data/*.example.md, a
-             bundled credentials.json. In a frozen build PyInstaller unpacks
+             bundled credentials.json. In a dev checkout, the jobpipe/ package. In a frozen build PyInstaller unpacks
              these into a temp dir it reports as sys._MEIPASS and DELETES on
              exit. Writing your database there means losing it when the app
              closes — and often failing outright, since it may be read-only.
   DATA_DIR — everything the user creates or edits: the DB, .env, the OAuth
              token, profile/fact-bank, generated resumes. Frozen, that is
              %APPDATA%/JobPipeline. In a dev checkout it is the repo root, so
-             the developer layout is exactly what it always was.
+             a developer's DB, .env and data/ sit at the top of the checkout.
 
 The frozen-vs-dev decision lives in `_resolve_data_dir`, a pure function that
 takes sys.frozen and the env vars as ARGUMENTS. Only the two lines below it
@@ -71,7 +71,7 @@ DATA_DIR = _resolve_data_dir(
     frozen=getattr(sys, "frozen", False),
     env=os.environ.get("JOBPIPE_DATA_DIR"),
     appdata=os.environ.get("APPDATA"),
-    repo_root=Path(__file__).resolve().parent,
+    repo_root=Path(__file__).resolve().parent.parent,   # jobpipe/ -> the checkout
 )
 # Created once, here, so no caller has to guard its first write. On a dev
 # checkout this is a no-op; frozen, it is the first time the directory exists.

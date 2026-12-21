@@ -31,11 +31,11 @@ from __future__ import annotations
 
 from google_auth_oauthlib.flow import Flow
 
-import paths
-from stages.ingest import SCOPES
+from jobpipe import paths
+from jobpipe.stages.ingest import SCOPES
 
 # Must match a redirect URI registered on the Google client EXACTLY, including
-# the port and path. The app is pinned to 127.0.0.1:8000 (run_app.py), so this is
+# the port and path. The app is pinned to 127.0.0.1:8000 (jobpipe/launcher.py), so this is
 # fixed rather than derived from the request — a redirect URI taken from an
 # incoming Host header is a classic way to let someone else's host be registered.
 REDIRECT_URI = "http://127.0.0.1:8000/api/auth/google/callback"

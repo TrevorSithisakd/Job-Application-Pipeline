@@ -38,7 +38,7 @@ takes five numbers. That is what makes the risky part of this feature testable
 in microseconds instead of by sitting through real 60-second waits, and it is a
 pattern worth copying — push the I/O to the edges, keep the decision a function.
 
-The timer that feeds it the real clock is armed by the LAUNCHER (run_app.py),
+The timer that feeds it the real clock is armed by the LAUNCHER (jobpipe/launcher.py),
 never at import. If arming happened on import, then `import lifecycle` inside a
 pytest run would start a thread that sees zero connections, waits out the grace,
 and shuts the test process down — a test suite that kills itself. Arming is an
@@ -192,7 +192,7 @@ def _busy(jobs_running: Callable[[], bool] | None) -> bool:
 
 
 def arm(server, jobs_running, interval: float = CHECK_INTERVAL) -> None:
-    """Start watching. Called by run_app.py after it has a uvicorn.Server.
+    """Start watching. Called by launcher.py after it has a uvicorn.Server.
 
     `server` needs nothing but a `should_exit` attribute — that IS uvicorn's
     graceful shutdown switch: the serve loop notices it, finishes in-flight

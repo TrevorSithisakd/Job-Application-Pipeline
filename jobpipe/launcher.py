@@ -1,6 +1,6 @@
 """LAUNCHER. Starts the local web server, opens your browser, and gets out of the way.
 
-Dev:      python run_app.py            (Quit button or Ctrl+C stops it; auto-exit is OFF)
+Dev:      python -m jobpipe           (Quit button or Ctrl+C stops it; auto-exit is OFF)
 Packaged: double-click JobPipeline.exe (no console window; quits with the tab)
 
 Everything unusual in this file exists because of the packaged build:
@@ -13,7 +13,7 @@ Everything unusual in this file exists because of the packaged build:
 * **Fatal errors need a window.** With no console, a crash during startup is
   invisible. Windows' own message box (via ctypes, no dependency) is the only
   way to say "port 8000 is taken" to someone who never opened a terminal.
-* **`from api import app`, not the string "api:app".** PyInstaller decides what
+* **`from jobpipe.api import app`, not the string "jobpipe.api:app".** PyInstaller decides what
   to bundle by reading imports statically. A module named only inside a string
   is invisible to it, and the frozen app would fail with ModuleNotFoundError.
   The Server object is also needed directly, so lifecycle can ask it to stop.
@@ -44,7 +44,7 @@ LOG_MAX_BYTES = 2_000_000
 
 def _redirect_output() -> None:
     """Point stdout/stderr at DATA_DIR/logs/app.log. Must run BEFORE uvicorn."""
-    import paths
+    from jobpipe import paths
     log_dir = paths.DATA_DIR / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     log_file = log_dir / "app.log"
@@ -100,8 +100,8 @@ def main() -> int:
 
     try:
         import uvicorn
-        import lifecycle
-        from api import app, jobs_running
+        from jobpipe import lifecycle
+        from jobpipe.api import app, jobs_running
     except Exception as e:                      # noqa: BLE001 - see below
         # Deliberately broad, and only here: any import error at this point is
         # fatal and otherwise completely silent in a windowless build. The

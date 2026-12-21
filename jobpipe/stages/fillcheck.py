@@ -9,9 +9,9 @@ Two jobs:
 from __future__ import annotations
 import math
 
-from schemas import ResumeDraft, ResumeHeader
-from stages import render as R
-from stages.render import Style
+from jobpipe.schemas import ResumeDraft, ResumeHeader
+from jobpipe.stages import render as R
+from jobpipe.stages.render import Style
 
 PT_PER_IN = 72.0
 

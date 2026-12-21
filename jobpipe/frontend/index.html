@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Job Pipeline</title>
+<link rel="icon" href="/icon.png">
 <link rel="stylesheet" href="/styles.css">
 <style>
   /* Page layout only — tokens and components live in styles.css. */
@@ -936,6 +937,7 @@ function viewSetup() {
   const needs = APP.setup.needs;
   const nav = `<nav class="sidebar" aria-label="Setup sections">
     ${SETUP_TABS.map(([k, label]) => `<button class="sidebar-item${APP.setupTab === k ? " on" : ""}" ${APP.setupTab === k ? 'aria-current="page"' : ""} onclick="setupTab('${k}')">${esc(label)}${TAB_NEEDS[k].some(n => needs[n]) ? `<span class="dot" aria-label="needs attention"></span>` : ""}</button>`).join("")}
+    <div class="t-footnote" style="padding:16px 12px 0;color:var(--label-2)">Job Pipeline v${esc(APP.setup.version)}</div>
   </nav>`;
   const panes = { key: paneKey, gmail: paneGmail, profile: paneProfile, prefs: panePrefs, rubric: paneRubric, sources: paneSources, archive: paneArchive };
   return `<div class="setup">${nav}<div style="min-width:0">${panes[APP.setupTab]()}</div></div>`;

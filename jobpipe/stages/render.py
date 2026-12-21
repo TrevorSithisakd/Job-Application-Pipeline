@@ -21,8 +21,8 @@ from docx.enum.text import WD_TAB_ALIGNMENT
 from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
 
-from schemas import ResumeDraft, ResumeHeader
-from paths import RESUMES_DIR
+from jobpipe.schemas import ResumeDraft, ResumeHeader
+from jobpipe.paths import RESUMES_DIR
 
 NAVY = RGBColor(0x1F, 0x38, 0x64)
 GREY = RGBColor(0x44, 0x44, 0x44)

@@ -28,9 +28,9 @@ from urllib.parse import urlparse
 
 from dotenv import dotenv_values
 
-import paths
-from paths import APP_DIR, DATA_DIR, FACT_BANK_FILE, PROFILE_FILE
-from schemas import AppSettings, EmailSource, LLMModels
+from jobpipe import paths
+from jobpipe.paths import APP_DIR, DATA_DIR, FACT_BANK_FILE, PROFILE_FILE
+from jobpipe.schemas import AppSettings, EmailSource, LLMModels
 
 # Written by the settings form, so it belongs with the user's data — not beside
 # the code, which is read-only and temporary inside a packaged build.
@@ -311,7 +311,7 @@ def required_items() -> dict[str, bool]:
     credentials_ready() is imported lazily (same reason as llm above) and looked
     up through the module, so tests can swap it for a switch.
     """
-    from stages import ingest
+    from jobpipe.stages import ingest
 
     def filled_in(doc: dict) -> bool:
         return bool(doc["content"].strip()) and not doc["is_example"]

@@ -24,9 +24,9 @@ import openai
 from openai import OpenAI
 from pydantic import BaseModel
 
-import providers
-from providers import Profile
-from schemas import LLMModels
+from jobpipe import providers
+from jobpipe.providers import Profile
+from jobpipe.schemas import LLMModels
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -46,14 +46,14 @@ def _provider():
     """Where calls go and with which key (settings.Provider), or None.
     settings.py owns the rules (legacy key, URL pairing, validation). This module
     only follows them. Imported lazily, matching settings' lazy import of llm."""
-    import settings
+    from jobpipe import settings
     return settings.resolve_provider()
 
 
 def has_key() -> bool:
     """Cheap check for the UI: is this app configured enough to make a call?
     A half-written config (key with no URL) counts as no."""
-    import settings
+    from jobpipe import settings
     try:
         return _provider() is not None
     except settings.ProviderConfigError:
@@ -144,7 +144,7 @@ def call_llm(system: str, user: str, tier: str = "cheap",
     derived from the URL of the client that will send this request, so the
     rules applied always match the provider actually receiving it.
     """
-    import settings
+    from jobpipe import settings
     client = _get_client()
     request = _build_request(
         profile=providers.profile_for(client.base_url),
@@ -282,7 +282,7 @@ def test_tiers() -> dict:
     failures a provider call can produce: the openai SDK's errors, a broken
     config, and "no provider set up".
     """
-    import settings
+    from jobpipe import settings
     models = settings.load().llm_models
     results = {}
     for tier, model in (("cheap", models.cheap), ("quality", models.quality)):

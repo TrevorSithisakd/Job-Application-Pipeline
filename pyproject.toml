@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jobpipe"
+dynamic = ["version"]
+description = "Turns your job-alert inbox into tailored, fact-checked resumes. Runs locally."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "pydantic>=2",
+    "openai>=1.0",               # client for any OpenAI-compatible provider
+    "python-dotenv",             # reads the provider key from .env
+    "python-docx",               # renders the .docx resume; reads uploaded .docx
+    "python-multipart",          # FastAPI file uploads
+    "pypdf",                     # reads an uploaded .pdf resume
+    "fastapi",
+    "uvicorn",
+    # uvicorn speaks HTTP only on its own; this adds the WebSocket protocol the
+    # app uses to notice its last tab closing (lifecycle.py).
+    "websockets",
+    "google-api-python-client",  # Gmail ingest
+    "google-auth-oauthlib",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "httpx",                     # FastAPI TestClient
+    "pyinstaller",               # builds the Windows app (scripts/build_exe.py)
+]
+
+[project.scripts]
+jobpipe = "jobpipe.launcher:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "jobpipe.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["jobpipe*"]
+
+[tool.setuptools.package-data]
+jobpipe = ["frontend/*", "data/*.example.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
