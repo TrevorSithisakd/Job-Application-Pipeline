@@ -206,6 +206,15 @@ def check_log(data_dir: Path, report: Report) -> None:
         report.check("app.log has no 5xx responses", " 500 " not in text and '" 500' not in text, "")
 
 
+def remove_tree(path: Path, attempts: int = 20) -> bool:
+    for _ in range(attempts):
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists():
+            return True
+        time.sleep(0.5)
+    return False
+
+
 def run(live: bool, keep: bool, app_dir: Path) -> int:
     report = Report()
     exe_source = app_dir / "JobPipeline.exe"
@@ -254,7 +263,8 @@ def run(live: bool, keep: bool, app_dir: Path) -> int:
         if keep:
             print(f"Kept {scratch}")
         else:
-            shutil.rmtree(scratch, ignore_errors=True)
+            report.check("temp folder removed", remove_tree(scratch),
+                         f"{scratch} is still on disk; delete it by hand" + (" (it holds copied secrets)" if live else ""))
 
     total, failed = len(report.rows), report.failed
     print(f"\n{total - len(failed)}/{total} checks passed" + (f"; failed: {', '.join(failed)}" if failed else ""))
