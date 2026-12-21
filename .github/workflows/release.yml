@@ -68,5 +68,5 @@ jobs:
         run: |
           prerelease=""
           case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" JobPipeline-win64.zip \
-            --title "Job Pipeline $VERSION" --notes-file notes.md $prerelease
+          gh release create "$GITHUB_REF_NAME" Hired-win64.zip \
+            --title "Hired $VERSION" --notes-file notes.md $prerelease

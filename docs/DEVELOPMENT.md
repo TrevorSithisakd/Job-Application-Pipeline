@@ -147,7 +147,7 @@ exits instead — see below.) From there you can:
 ```bash
 python scripts/build_exe.py
 ```
-Produces `dist/JobPipeline/JobPipeline.exe` and `JobPipeline-win64.zip`. The
+Produces `dist/Hired/Hired.exe` and `Hired-win64.zip`. The
 recipient unzips it and double-clicks — no Python, no terminal, no console
 window. Their data lives in `%APPDATA%\JobPipeline`, so it survives replacing
 the app folder with a newer build.
@@ -176,7 +176,7 @@ git push origin v0.1.0-alpha
 ```
 
 The **Release** workflow runs the tests on Windows, builds the app, and
-publishes `JobPipeline-win64.zip` on the
+publishes `Hired-win64.zip` on the
 [Releases page](https://github.com/TrevorSithisakd/Job-Application-Pipeline/releases)
 with that version's CHANGELOG section as its notes. It refuses a tag that
 doesn't match `__version__`. A version with a suffix (`-alpha`, `-beta`, `-rc1`)
@@ -194,7 +194,7 @@ After `python scripts/build_exe.py`, test the packaged app itself:
 python scripts/smoke_exe.py          # offline: launch, first-run state, bulk actions, auto-exit
 python scripts/smoke_exe.py --live   # also fit-scores and tailors one real resume (a few cents)
 ```
-Quit Job Pipeline first: the smoke test needs port 8000. `--live` copies your key,
+Quit Hired first: the smoke test needs port 8000. `--live` copies your key,
 Gmail token, profile and fact bank into a temp folder and deletes it afterwards.
 
 ## Project structure

@@ -1,6 +1,6 @@
 <p align="center"><img src="jobpipe/frontend/icon.png" width="96" alt=""></p>
 
-<h1 align="center">Job Pipeline</h1>
+<h1 align="center">Hired</h1>
 
 <p align="center"><strong>Turns your job-alert inbox into tailored, fact-checked resumes.</strong><br>
 Runs on your computer. Your inbox, resumes and keys never leave it.</p>
@@ -12,7 +12,7 @@ Runs on your computer. Your inbox, resumes and keys never leave it.</p>
 &nbsp;·&nbsp; <a href="docs/DEVELOPMENT.md">Run from source</a>
 &nbsp;·&nbsp; <a href="CHANGELOG.md">What's new</a></p>
 
-![The Job Pipeline board](docs/screenshot.png)
+![The Hired board](docs/screenshot.png)
 
 **Gmail alerts → every posting extracted → fit-scored against you → a tailored
 one-page resume, every claim checked against your own facts → you approve →
@@ -25,10 +25,10 @@ No Python, no terminal.
 1. **Before you start**, send the person who shared the app with you the Gmail
    address you will use. While the app is in Google's Testing mode, Google only
    lets addresses they have added sign in.
-2. **Download** `JobPipeline-win64.zip` from the
+2. **Download** `Hired-win64.zip` from the
    [Releases page](https://github.com/TrevorSithisakd/Job-Application-Pipeline/releases) (the newest version is at the top)
-   and **unzip** it anywhere (Desktop is fine). Open the `JobPipeline` folder.
-3. **Double-click `JobPipeline.exe`.** Windows may say *"Windows protected your
+   and **unzip** it anywhere (Desktop is fine). Open the `Hired` folder.
+3. **Double-click `Hired.exe`.** Windows may say *"Windows protected your
    PC"* because the app isn't signed. Click **More info**, then **Run anyway**.
    Your browser opens on the setup screen.
 4. **Follow the setup steps.** Four are required:
@@ -56,8 +56,9 @@ No Python, no terminal.
 itself when no tab is open. Double-click the exe again to come back.
 
 **Your data** (your roles, resumes, key and Gmail sign-in) is stored in
-`%APPDATA%\JobPipeline` on your computer only. Deleting the app folder doesn't
-remove it, and a newer version of the app picks it up again.
+`%APPDATA%\JobPipeline` on your computer only (the folder keeps the app's
+original name, Job Pipeline). Deleting the app folder doesn't remove it, and a
+newer version of the app picks it up again.
 
 **If something goes wrong,** open an
 [issue](https://github.com/TrevorSithisakd/Job-Application-Pipeline/issues) and
@@ -116,7 +117,7 @@ seen, so read it before you share it.
 - A **first-run setup wizard** that won't open the board until the AI provider,
   Gmail, profile and fact bank are in place, then a **Settings** page for all of it.
   No file editing, no restart.
-- A **Windows app** (`JobPipeline.exe`): no Python, no console window. It opens
+- A **Windows app** (`Hired.exe`): no Python, no console window. It opens
   your browser, keeps your data in `%APPDATA%\JobPipeline`, and stops by itself
   when the last tab closes.
 

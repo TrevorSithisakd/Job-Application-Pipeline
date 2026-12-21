@@ -1,7 +1,7 @@
 """LAUNCHER. Starts the local web server, opens your browser, and gets out of the way.
 
 Dev:      python -m jobpipe           (Quit button or Ctrl+C stops it; auto-exit is OFF)
-Packaged: double-click JobPipeline.exe (no console window; quits with the tab)
+Packaged: double-click Hired.exe (no console window; quits with the tab)
 
 Everything unusual in this file exists because of the packaged build:
 
@@ -56,7 +56,7 @@ def _redirect_output() -> None:
     sys.stderr = handle
 
 
-def _message_box(text: str, title: str = "Job Pipeline") -> None:
+def _message_box(text: str, title: str = "Hired") -> None:
     if os.name == "nt":
         ctypes.windll.user32.MessageBoxW(0, text, title, 0x10)   # MB_ICONERROR
     else:
@@ -76,6 +76,8 @@ def _our_app_is_running() -> bool:
     """Is the thing on port 8000 this app? Only a reply we recognise counts."""
     try:
         with urllib.request.urlopen(f"{URL}/api/health", timeout=1.5) as response:
+            # "job-pipeline" is the app's original name, kept as its identifier
+            # so a new build still recognises an older copy on the port.
             return json.load(response).get("app") == "job-pipeline"
     except (OSError, ValueError):
         # OSError covers refused/timed out; ValueError covers a non-JSON reply
@@ -95,7 +97,7 @@ def main() -> int:
             return 0
         _message_box(
             f"Port {PORT} is already being used by another program.\n\n"
-            "Close that program and start Job Pipeline again.")
+            "Close that program and start Hired again.")
         return 1
 
     try:
@@ -106,7 +108,7 @@ def main() -> int:
         # Deliberately broad, and only here: any import error at this point is
         # fatal and otherwise completely silent in a windowless build. The
         # message box is the only way the user learns anything at all.
-        _message_box(f"Job Pipeline could not start.\n\n{type(e).__name__}: {e}")
+        _message_box(f"Hired could not start.\n\n{type(e).__name__}: {e}")
         return 1
 
     config = uvicorn.Config(
@@ -127,7 +129,7 @@ def main() -> int:
 
     threading.Timer(1.2, lambda: webbrowser.open(URL)).start()
     if not FROZEN:
-        print(f"Job Application Pipeline running at {URL}   (Ctrl+C to stop)")
+        print(f"Hired running at {URL}   (Ctrl+C to stop)")
 
     try:
         server.run()

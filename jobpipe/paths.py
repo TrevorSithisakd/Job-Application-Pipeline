@@ -63,6 +63,8 @@ def _resolve_data_dir(
     if env:
         return Path(env)
     if frozen and appdata:
+        # The app's original name. It stays after the rename to Hired: changing it
+        # would open existing users' copies of the app on an empty board.
         return Path(appdata) / "JobPipeline"
     return repo_root
 

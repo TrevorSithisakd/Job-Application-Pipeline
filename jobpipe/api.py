@@ -51,7 +51,7 @@ async def _lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Job Application Pipeline", lifespan=_lifespan)
+app = FastAPI(title="Hired", lifespan=_lifespan)
 
 DOCX_MEDIA = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
@@ -78,7 +78,7 @@ def bulk_jobs(payload: BulkJobAction) -> dict:
 @app.get("/api/health")
 def health() -> dict:
     """Identifies THIS app on the port. The launcher double-click check needs to
-    tell "Job Pipeline is already running, just open a tab" apart from "something
+    tell "Hired is already running, just open a tab" apart from "something
     else owns port 8000", and only a reply we recognise proves the difference."""
     return {"app": "job-pipeline", "ok": True, "version": __version__}
 

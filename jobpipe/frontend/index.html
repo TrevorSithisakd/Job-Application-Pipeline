@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Job Pipeline</title>
+<title>Hired</title>
 <link rel="icon" href="/icon.png">
 <link rel="stylesheet" href="/styles.css">
 <style>
@@ -167,8 +167,8 @@ function appWentAway() {
   document.body.insertAdjacentHTML("beforeend", `
     <div id="gone" role="alert" style="position:fixed;inset:0;background:var(--bg);z-index:100;display:grid;place-items:center;text-align:center;padding:24px">
       <div>
-        <div class="t-title-2" style="margin-bottom:8px">Job Pipeline Has Stopped</div>
-        <div class="t-callout" style="color:var(--label-2)">Open Job Pipeline again to carry on. This page reconnects by itself.</div>
+        <div class="t-title-2" style="margin-bottom:8px">Hired Has Stopped</div>
+        <div class="t-callout" style="color:var(--label-2)">Open Hired again to carry on. This page reconnects by itself.</div>
       </div>
     </div>`);
   LIFE.retry = setInterval(() => {
@@ -179,7 +179,7 @@ function appWentAway() {
 }
 
 async function quitApp() {
-  if (!await ask({ title: "Quit Job Pipeline?", message: "The app stops, and any open tab of it stops working.", confirm: "Quit" })) return;
+  if (!await ask({ title: "Quit Hired?", message: "The app stops, and any open tab of it stops working.", confirm: "Quit" })) return;
   LIFE.quitting = true;
   let r = null;
   try { r = await api("/api/lifecycle/quit", { method: "POST" }); } catch (e) { }
@@ -193,7 +193,7 @@ async function quitApp() {
       : "The app couldn't stop itself. Close its terminal window, or press Ctrl+C in it.", { error: true });
   }
   document.body.innerHTML = `<div style="display:grid;place-items:center;height:100vh;text-align:center;padding:24px">
-    <div><div class="t-title-2" style="margin-bottom:8px">Job Pipeline Has Closed</div>
+    <div><div class="t-title-2" style="margin-bottom:8px">Hired Has Closed</div>
     <div class="t-callout" style="color:var(--label-2)">You can close this tab.</div></div></div>`;
 }
 
@@ -477,7 +477,7 @@ function header() {
   const tab = (v, label, on) => `<button class="seg-opt${on ? " on" : ""}" ${on ? 'aria-current="page"' : ""} onclick="go('${v}')">${label}</button>`;
   const ctx = APP.view === "job" && APP.job ? APP.job.company : APP.view === "add" ? "Add a Role" : "";
   const pane = (SETUP_TABS.find(t => t[0] === APP.setupTab) || [])[1];
-  document.title = `${ctx || (APP.view === "setup" ? `Settings – ${pane}` : "Board")} – Job Pipeline`;
+  document.title = `${ctx || (APP.view === "setup" ? `Settings – ${pane}` : "Board")} – Hired`;
   return `<header class="nav">
     <nav class="seg" aria-label="Sections">
       ${tab("board", "Board", APP.view === "board" || APP.view === "job")}
@@ -937,7 +937,7 @@ function viewSetup() {
   const needs = APP.setup.needs;
   const nav = `<nav class="sidebar" aria-label="Setup sections">
     ${SETUP_TABS.map(([k, label]) => `<button class="sidebar-item${APP.setupTab === k ? " on" : ""}" ${APP.setupTab === k ? 'aria-current="page"' : ""} onclick="setupTab('${k}')">${esc(label)}${TAB_NEEDS[k].some(n => needs[n]) ? `<span class="dot" aria-label="needs attention"></span>` : ""}</button>`).join("")}
-    <div class="t-footnote" style="padding:16px 12px 0;color:var(--label-2)">Job Pipeline v${esc(APP.setup.version)}</div>
+    <div class="t-footnote" style="padding:16px 12px 0;color:var(--label-2)">Hired v${esc(APP.setup.version)}</div>
   </nav>`;
   const panes = { key: paneKey, gmail: paneGmail, profile: paneProfile, prefs: panePrefs, rubric: paneRubric, sources: paneSources, archive: paneArchive };
   return `<div class="setup">${nav}<div style="min-width:0">${panes[APP.setupTab]()}</div></div>`;
@@ -1658,7 +1658,7 @@ function firstUnfinishedStep() {
 function wizGo(i) { APP.wizStep = Math.max(0, Math.min(i, WIZ.length - 1)); window.scrollTo(0, 0); render(); }
 
 function viewWelcome() {
-  document.title = "Set Up – Job Pipeline";
+  document.title = "Set Up – Hired";
   if (!APP.setup) return `<div class="t-subhead" style="padding:60px 24px;color:var(--label-2)" role="status">Starting up…</div>`;
   const step = WIZ[APP.wizStep];
   const blocked = wizBlocked(step.k);
@@ -1674,7 +1674,7 @@ function viewWelcome() {
     ? `<span class="t-footnote" role="status">To continue: ${blocked.map(b => esc(NEEDS_COPY[b][0])).join(" · ")}</span>` : "";
 
   return `<div style="max-width:960px;margin:0 auto;padding:32px 20px 90px">
-    <div class="section-header" style="margin:0 4px">Job Pipeline · Setup</div>
+    <div class="section-header" style="margin:0 4px">Hired · Setup</div>
     ${stepper}
     <div>${step.pane()}</div>
     <div style="display:flex;align-items:center;gap:12px;margin-top:22px;flex-wrap:wrap">
