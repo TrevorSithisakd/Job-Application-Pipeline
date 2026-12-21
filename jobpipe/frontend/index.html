@@ -1138,11 +1138,11 @@ function paneGmail() {
       </div>
       <button class="btn ${ready ? "btn-secondary" : "btn-primary"}" onclick="connectGmail()">${ready ? "Reconnect Gmail…" : "Connect Gmail…"}</button>
       <div class="note" style="margin-top:16px;max-width:75ch">
-        Google may sometimes ask you to sign in again, for example after you change your Google
-        password. When that happens the board keeps working and a banner appears. You are never
-        sent back through setup.
-        ${ready ? "" : `<br><br>If Google says <em>"Google hasn't verified this app"</em>, click <strong>Advanced</strong>, then <strong>Go to Job Pipeline</strong>. The app only asks to read mail, never to send or delete it.
-        <br><br>If Google says <em>"Access blocked: app has not completed verification"</em>, this build's Google project is still in Testing mode and your Gmail address isn't on its list of test users.`}
+        <strong>Expect to do this again about once a week.</strong> While this app is in Google's
+        "Testing" mode, Google expires its access after 7 days. When that happens the board keeps
+        working and a banner appears. You are never sent back through setup.
+        ${ready ? "" : `<br><br>If Google says the app <em>"hasn't been verified"</em>, click <strong>Continue</strong>. The app only asks to read mail, never to send or delete it.
+        <br><br>If Google says <em>"Access blocked: app has not completed verification"</em>, your Gmail address hasn't been added as a test user yet. Ask whoever shared the app with you to add it.`}
       </div>
     </div>`;
 }
