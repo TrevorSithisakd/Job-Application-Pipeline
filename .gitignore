@@ -18,7 +18,7 @@ env/
 debug_out/
 HANDOFF.md
 
-# Windows build output (python build_exe.py) — regenerated, and the zip is large
+# Windows build output (python scripts/build_exe.py) — regenerated, and the zip is large
 build/
 dist/
 *.zip

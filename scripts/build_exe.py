@@ -25,7 +25,7 @@ def main() -> int:
         import PyInstaller  # noqa: F401
     except ImportError:
         print("PyInstaller is not installed. Run:\n"
-              "  python -m pip install -r requirements-dev.txt")
+              "  python -m pip install -e \".[dev]\"")
         return 1
 
     if not (ROOT / "credentials.json").exists():
