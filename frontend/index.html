@@ -385,6 +385,7 @@ function cardClick(e, id) {
 }
 
 function cardKey(e, id) {
+  if (e.target !== e.currentTarget) return;
   if (e.key === "Enter") openJob(id);
   else if (e.key === " ") { e.preventDefault(); toggleSel(id); }
 }
@@ -529,6 +530,8 @@ function filtered() {
 function filterList(v) {
   APP.query = v;
   const rows = filtered();
+  const visible = new Set(rows.map(j => j.id));
+  APP.selected.forEach(id => { if (!visible.has(id)) APP.selected.delete(id); });
   const list = $("boardlist");
   if (list) {
     list.innerHTML = APP.boardView === "board" && !APP.showArchived ? board(rows) : table(rows);
@@ -1275,7 +1278,7 @@ function paneArchive() {
     `Archived roles leave the board but are kept, so the same job showing up in a later alert email stays archived instead of coming back. Open them from the Archived button on the board.`)
     + `<div class="card" style="padding:20px 24px"><div class="field" style="max-width:360px">
       <label for="a_days">Auto-archive rejected roles after (days)</label>
-      <input id="a_days" class="input" type="number" min="0" step="1" value="${days}">
+      <input id="a_days" class="input" type="number" min="0" max="3650" step="1" value="${days}">
       <div class="t-footnote" style="margin-top:6px">A role that has sat in Rejected this long is archived when the app starts and after each pipeline run. Set 0 to turn this off.</div>
     </div></div>
     <div style="margin-top:16px"><button class="btn btn-primary" onclick="saveArchive()">Save</button></div>`;
@@ -1284,7 +1287,7 @@ function paneArchive() {
 async function saveArchive() {
   const raw = val("a_days");
   const days = Number(raw);
-  if (raw === "" || !Number.isInteger(days) || days < 0) { toast("Enter a whole number of days, 0 or more.", { error: true }); return; }
+  if (raw === "" || !Number.isInteger(days) || days < 0 || days > 3650) { toast("Enter a whole number of days from 0 to 3650.", { error: true }); return; }
   try {
     await api("/api/settings/archive", jsonReq("PUT", { auto_archive_rejected_days: days }));
     await loadSetup(false);

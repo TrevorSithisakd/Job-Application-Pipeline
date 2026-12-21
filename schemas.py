@@ -290,7 +290,7 @@ class BulkJobAction(BaseModel):
 
 
 class ArchiveSettings(BaseModel):
-    auto_archive_rejected_days: int = Field(ge=0)
+    auto_archive_rejected_days: int = Field(ge=0, le=3650)
 
 
 class AppSettings(BaseModel):
@@ -308,7 +308,7 @@ class AppSettings(BaseModel):
     # check: it stays True if something required breaks later (an expired Gmail
     # token), because that deserves a banner, not a locked-out board.
     setup_completed: bool = False
-    auto_archive_rejected_days: int = Field(default=20, ge=0)
+    auto_archive_rejected_days: int = Field(default=20, ge=0, le=3650)
 
     def enabled_sources(self) -> list[str]:
         return [s.value for s in self.email_sources if s.enabled]

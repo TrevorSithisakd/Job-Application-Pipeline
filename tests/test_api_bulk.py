@@ -143,3 +143,18 @@ def test_pipeline_run_respects_disabled_auto_archive(client, monkeypatch):
     monkeypatch.setattr(ingest, "fetch_job_emails", lambda days: [])
     pipeline.run(days=1)
     assert db.get_job_row(j)["archived_at"] is None
+
+
+def test_auto_archive_days_rejects_absurdly_large_values(client):
+    r = client.put("/api/settings/archive", json={"auto_archive_rejected_days": 1_000_000})
+    assert r.status_code == 422
+    assert client.put("/api/settings/archive", json={"auto_archive_rejected_days": 3650}).status_code == 200
+
+
+def test_app_still_starts_when_the_sweep_fails(client, monkeypatch):
+    def broken(days, now=None):
+        raise OverflowError("date value out of range")
+
+    monkeypatch.setattr(db, "sweep_rejected", broken)
+    with TestClient(api.app) as started:
+        assert started.get("/api/health").status_code == 200

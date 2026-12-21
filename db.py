@@ -102,6 +102,7 @@ def _migrate(c: sqlite3.Connection) -> None:
         c.execute("ALTER TABLE jobs ADD COLUMN status TEXT DEFAULT 'interested'")
     if "status_changed_at" not in jcols2:
         c.execute("ALTER TABLE jobs ADD COLUMN status_changed_at TEXT")
+        c.execute("UPDATE jobs SET status_changed_at = CURRENT_TIMESTAMP")
     if "archived_at" not in jcols2:
         c.execute("ALTER TABLE jobs ADD COLUMN archived_at TEXT")
 
@@ -234,9 +235,9 @@ def unarchive_jobs(ids: list[int]) -> int:
         return 0
     with sqlite3.connect(DB_PATH) as c:
         cur = c.execute(
-            f"UPDATE jobs SET archived_at = NULL WHERE archived_at IS NOT NULL "
-            f"AND id IN ({_placeholders(ids)})",
-            ids)
+            f"UPDATE jobs SET archived_at = NULL, status_changed_at = ? "
+            f"WHERE archived_at IS NOT NULL AND id IN ({_placeholders(ids)})",
+            (_utc_stamp(), *ids))
         return cur.rowcount
 
 
@@ -244,7 +245,10 @@ def sweep_rejected(days: int, now: datetime | None = None) -> int:
     if days <= 0:
         return 0
     now = now or datetime.now(timezone.utc)
-    cutoff = _utc_stamp(now - timedelta(days=days))
+    try:
+        cutoff = _utc_stamp(now - timedelta(days=days))
+    except OverflowError:
+        return 0
     with sqlite3.connect(DB_PATH) as c:
         cur = c.execute(
             "UPDATE jobs SET archived_at = ? WHERE status = 'rejected' "

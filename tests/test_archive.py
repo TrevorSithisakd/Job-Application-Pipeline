@@ -183,3 +183,35 @@ def test_migration_adds_archive_columns_to_an_old_database(tmp_path, monkeypatch
         cols = {r[1] for r in c.execute("PRAGMA table_info(jobs)")}
     assert {"archived_at", "status_changed_at"} <= cols
     assert len(db.all_jobs()) == 1
+
+
+def test_restored_role_is_not_swept_again(temp_db):
+    j = _add("Restored")
+    db.set_status(j, "rejected")
+    _force(j, status_changed_at=_stamp(NOW - timedelta(days=30)))
+    assert db.sweep_rejected(days=20, now=NOW) == 1
+    db.unarchive_jobs([j])
+    assert db.sweep_rejected(days=20) == 0
+    assert db.get_job_row(j)["archived_at"] is None
+
+
+def test_migration_starts_a_fresh_window_for_existing_rejected_roles(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "old.db")
+    with sqlite3.connect(db.DB_PATH) as c:
+        c.execute("CREATE TABLE jobs (id INTEGER PRIMARY KEY, email_id TEXT, "
+                  "dedup_key TEXT UNIQUE, source TEXT, company TEXT, title TEXT, "
+                  "jd_text TEXT, location TEXT, salary TEXT, deadline TEXT, url TEXT, "
+                  "fit_score INTEGER, fit_rationale TEXT, track TEXT, missing_keywords TEXT, "
+                  "status TEXT DEFAULT 'interested', "
+                  "ingested_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+        c.execute("INSERT INTO jobs (dedup_key, company, title, status, ingested_at) "
+                  "VALUES ('k', 'Co', 'T', 'rejected', '2020-01-01 00:00:00')")
+    db.init()
+    assert db.sweep_rejected(days=20) == 0
+    assert db.get_job_row(1)["status_changed_at"] is not None
+
+
+def test_sweep_with_absurd_days_does_not_crash(temp_db):
+    j = _add("A")
+    db.set_status(j, "rejected")
+    assert db.sweep_rejected(days=10_000_000, now=NOW) == 0

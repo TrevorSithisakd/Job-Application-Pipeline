@@ -10,6 +10,7 @@ Run it via the launcher (run_app.py / run_app.bat), or directly:
 from __future__ import annotations
 import copy
 import json
+import sqlite3
 import threading
 from contextlib import asynccontextmanager
 from dataclasses import asdict
@@ -47,7 +48,10 @@ db.init()          # schema + grounding migration
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
-    db.sweep_rejected(settings.load().auto_archive_rejected_days)
+    try:
+        db.sweep_rejected(settings.load().auto_archive_rejected_days)
+    except (OverflowError, sqlite3.Error) as e:
+        print(f"[auto-archive skipped] {type(e).__name__}: {e}")
     yield
 
 
