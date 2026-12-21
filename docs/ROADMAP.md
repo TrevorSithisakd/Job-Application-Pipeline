@@ -1,11 +1,16 @@
 # Roadmap
 
-**v1 release (in progress).** Everything listed under
-[Features](../README.md#features) is built and passes the automated release checks, including a smoke test of the packaged exe with a real
-tailored resume. What's left is hands-on: a Gmail sign-in on a fresh install and
-a first run on a friend's PC.
+**Now: alpha (0.1.0-alpha).** Everything listed under
+[Features](../README.md#features) is built and passes the automated checks,
+including a Windows build that is launched and smoke-tested on every change.
+What's left is hands-on: a Gmail sign-in on a fresh install and first runs on
+friends' PCs.
 
-**v1.1**
+**Before 1.0:** first runs on friends' PCs and fixes from their feedback, then
+publishing the Google project (a home page, privacy policy and terms of service on
+a verified domain) so Gmail no longer needs test users or a weekly reconnect.
+
+**Next**
 - **Claude (Anthropic) as a provider.** Anthropic's OpenAI-compatible endpoint
   doesn't support everything this app needs, so it gets its own adapter.
 - **A "verified" provider check in the wizard:** *Next* only unlocks after both

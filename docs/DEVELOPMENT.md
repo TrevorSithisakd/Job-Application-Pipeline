@@ -171,15 +171,16 @@ merged commit with the same version:
 ```bash
 git checkout main
 git pull
-git tag v1.0.0
-git push origin v1.0.0
+git tag v0.1.0-alpha
+git push origin v0.1.0-alpha
 ```
 
 The **Release** workflow runs the tests on Windows, builds the app, and
 publishes `JobPipeline-win64.zip` on the
 [Releases page](https://github.com/TrevorSithisakd/Job-Application-Pipeline/releases)
 with that version's CHANGELOG section as its notes. It refuses a tag that
-doesn't match `__version__`. The bundled Google client comes from the
+doesn't match `__version__`. A version with a suffix (`-alpha`, `-beta`, `-rc1`)
+is published as a **pre-release**. The bundled Google client comes from the
 `GOOGLE_CREDENTIALS_JSON` repository secret (the whole `credentials.json`);
 without it the build still works, but Connect Gmail can't sign in.
 

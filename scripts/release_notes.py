@@ -1,6 +1,6 @@
 """Print one version's section of CHANGELOG.md, for the release workflow.
 
-    python scripts/release_notes.py 1.0.0 > notes.md
+    python scripts/release_notes.py 0.1.0-alpha > notes.md
 
 Exits non-zero when the version has no section, so a release can't go out
 without notes.

@@ -5,7 +5,10 @@
 <p align="center"><strong>Turns your job-alert inbox into tailored, fact-checked resumes.</strong><br>
 Runs on your computer. Your inbox, resumes and keys never leave it.</p>
 
-<p align="center"><a href="https://github.com/TrevorSithisakd/Job-Application-Pipeline/releases/latest"><strong>Download for Windows</strong></a>
+<p align="center"><em>Alpha: early and still changing. Expect rough edges, and please
+<a href="https://github.com/TrevorSithisakd/Job-Application-Pipeline/issues">report problems</a>.</em></p>
+
+<p align="center"><a href="https://github.com/TrevorSithisakd/Job-Application-Pipeline/releases"><strong>Download for Windows</strong></a>
 &nbsp;·&nbsp; <a href="docs/DEVELOPMENT.md">Run from source</a>
 &nbsp;·&nbsp; <a href="CHANGELOG.md">What's new</a></p>
 
@@ -23,7 +26,7 @@ No Python, no terminal.
    address you will use. While the app is in Google's Testing mode, Google only
    lets addresses they have added sign in.
 2. **Download** `JobPipeline-win64.zip` from the
-   [latest release](https://github.com/TrevorSithisakd/Job-Application-Pipeline/releases/latest)
+   [Releases page](https://github.com/TrevorSithisakd/Job-Application-Pipeline/releases) (the newest version is at the top)
    and **unzip** it anywhere (Desktop is fine). Open the `JobPipeline` folder.
 3. **Double-click `JobPipeline.exe`.** Windows may say *"Windows protected your
    PC"* because the app isn't signed. Click **More info**, then **Run anyway**.
