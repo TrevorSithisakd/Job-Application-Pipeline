@@ -270,6 +270,29 @@ class LLMModels(BaseModel):
         return v
 
 
+JobStatus = Literal["interested", "applied", "interviewing", "offer", "rejected"]
+
+
+class StatusUpdate(BaseModel):
+    status: JobStatus
+
+
+class BulkJobAction(BaseModel):
+    ids: list[int] = Field(min_length=1)
+    action: Literal["archive", "unarchive", "delete", "status"]
+    status: Optional[JobStatus] = None
+
+    @model_validator(mode="after")
+    def _status_needs_a_target(self) -> "BulkJobAction":
+        if self.action == "status" and self.status is None:
+            raise ValueError("action 'status' needs a status")
+        return self
+
+
+class ArchiveSettings(BaseModel):
+    auto_archive_rejected_days: int = Field(ge=0)
+
+
 class AppSettings(BaseModel):
     """The whole settings document, persisted as data/settings.json. The API key
     and the URL it is sent to are deliberately NOT here: they live together in
@@ -285,6 +308,7 @@ class AppSettings(BaseModel):
     # check: it stays True if something required breaks later (an expired Gmail
     # token), because that deserves a banner, not a locked-out board.
     setup_completed: bool = False
+    auto_archive_rejected_days: int = Field(default=20, ge=0)
 
     def enabled_sources(self) -> list[str]:
         return [s.value for s in self.email_sources if s.enabled]

@@ -4,6 +4,7 @@ LEARN: pipeline composition, where errors are caught, run idempotency, logging.
 """
 from __future__ import annotations
 import db
+import settings
 from stages import ingest, extract, fitscore, tailor
 
 
@@ -83,12 +84,14 @@ def run(days: int = 7, progress: dict | None = None) -> dict:
                           jobs_failed=jobs_failed):
             db.mark_email_processed(email_id, jobs_found=len(jobs))
 
+    archived = db.sweep_rejected(settings.load().auto_archive_rejected_days)
     if progress is not None:
         progress.update(scored=scored, skipped=skipped, message="done")
     print(f"\nRun complete. {scored} scored, {skipped} skipped, "
           f"{already_seen} emails already processed.")
     print("Open the app: run_app.bat   (or: python run_app.py)")
-    return {"scored": scored, "skipped": skipped, "already_seen": already_seen}
+    return {"scored": scored, "skipped": skipped, "already_seen": already_seen,
+            "archived": archived}
 
 
 if __name__ == "__main__":
