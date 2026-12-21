@@ -121,6 +121,19 @@ a first run on a friend's PC.
   doesn't support everything this app needs, so it gets its own adapter.
 - **A "verified" provider check in the wizard:** *Next* only unlocks after both
   models pass the test.
+- **Cited facts in every resume claim.** Each fact-bank line gets a stable ID, and
+  the writer must cite the IDs behind every bullet. Code rejects a citation to a
+  fact that doesn't exist, and the fact-checker compares each claim with only the
+  facts it cites instead of the whole fact bank. That is stricter and uses fewer
+  tokens.
+- **Resume rules enforced in code, not just asked for.** Rules that are only in
+  the prompt today ("3–5 projects", "profile is 3–4 lines", "no em dashes") move
+  into the resume schema, which rejects or normalises a draft that breaks them.
+- **Schema-constrained output** on providers that support it (OpenAI's strict
+  structured outputs, Gemini's response schema). The draft is then always valid,
+  so a malformed reply no longer costs a full retry. Providers without it keep
+  today's JSON mode with validation, and a retry passes the validation error back
+  to the model.
 - An app icon.
 
 **Phase 2: a local model (research)**
