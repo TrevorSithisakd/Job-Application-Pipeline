@@ -50,7 +50,7 @@ const APP = { view: "board", boardView: "board", jobs: [], stats: {}, job: null,
   // First-run wizard. `wizStep` indexes WIZ below. `setupDone` mirrors the
   // server's setup_completed latch and is what every route decision consults —
   // it starts false so a slow /api/setup/status can never flash the board.
-  wizStep: 0, setupDone: false,
+  wizStep: 0, setupDone: false, selected: new Set(), lastClicked: null, showArchived: false,
   rescoring: false, rescoreMsg: "", sort: { key: "fit", dir: -1 },
   // Score bands, overwritten from the saved rubric once settings load. The board
   // colours jobs by these, so "strong match" means the same thing in the UI as it
@@ -124,7 +124,9 @@ function ask({ title, message = "", confirm, destructive = false }) {
 
 // --- data loads -------------------------------------------------------------
 async function loadBoard() {
-  [APP.jobs, APP.stats] = await Promise.all([api("/api/jobs"), api("/api/stats")]);
+  [APP.jobs, APP.stats] = await Promise.all([api(APP.showArchived ? "/api/jobs?archived=true" : "/api/jobs"), api("/api/stats")]);
+  const live = new Set(APP.jobs.map(j => j.id));
+  APP.selected.forEach(id => { if (!live.has(id)) APP.selected.delete(id); });
   APP.view = "board"; render();
 }
 async function openJob(id) {
@@ -239,7 +241,7 @@ async function setStatus(id, status, undoable = true) {
   const j = APP.jobs.find(x => x.id === id); if (j) j.status = status;
   if (APP.job && APP.job.id === id) APP.job.status = status;
   render();
-  toast(`Moved to ${cap(status)}.`, undoable && before ? { action: { label: "Undo", fn: () => setStatus(id, before, false) } } : {});
+  toast(`Moved to ${cap(status)}.`, undoable && before ? { error: false, action: { label: "Undo", fn: () => setStatus(id, before, false) } } : { error: false });
 }
 async function saveJd(id) {
   const jd = $("jdText").value;
@@ -292,16 +294,145 @@ async function runPipeline() {
   }, 1500);
 }
 
-async function archiveJob(id) {
-  if (!await ask({ title: "Delete this role?", message: "Its drafted resumes are deleted too. This can't be undone.", confirm: "Delete Role", destructive: true })) return;
-  await api(`/api/jobs/${id}`, { method: "DELETE" });
-  toast("Role deleted."); go("board");
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const bulk = (ids, action, status) => api("/api/jobs/bulk", jsonReq("POST", status ? { ids, action, status } : { ids, action }));
+
+async function bulkRun(ids, action, status) {
+  try { return await bulk(ids, action, status); }
+  catch (e) { toast("That didn't work: " + errMsg(e), { error: true }); return null; }
 }
 
-async function quickDelete(id) {
-  if (!await ask({ title: "Delete this role?", message: "Any resumes attached to it are deleted too. This can't be undone.", confirm: "Delete Role", destructive: true })) return;
-  await api(`/api/jobs/${id}`, { method: "DELETE" });
-  toast("Role deleted."); await loadBoard();
+async function archiveIds(ids, undoable = true) {
+  if (!await bulkRun(ids, "archive")) return;
+  ids.forEach(id => APP.selected.delete(id));
+  toast(`${plural(ids.length, "role")} archived.`, undoable ? { error: false, action: { label: "Undo", fn: () => restoreIds(ids, false) } } : { error: false });
+  if (APP.view === "board") await loadBoard();
+}
+
+async function restoreIds(ids, undoable = true) {
+  if (!await bulkRun(ids, "unarchive")) return;
+  ids.forEach(id => APP.selected.delete(id));
+  toast(`${plural(ids.length, "role")} restored.`, undoable ? { error: false, action: { label: "Undo", fn: () => archiveIds(ids, false) } } : { error: false });
+  if (APP.view === "board") await loadBoard();
+}
+
+async function deleteIds(ids) {
+  const n = ids.length;
+  const ok = await ask({
+    title: `Delete ${plural(n, "role")}?`,
+    message: `${n === 1 ? "Its" : "Their"} drafted resumes are deleted too. This can't be undone. Archive instead if you only want ${n === 1 ? "it" : "them"} off the board.`,
+    confirm: `Delete ${plural(n, "Role")}`, destructive: true });
+  if (!ok || !await bulkRun(ids, "delete")) return false;
+  ids.forEach(id => APP.selected.delete(id));
+  toast(`${plural(n, "role")} deleted.`, { error: false });
+  return true;
+}
+
+async function moveIds(ids, status) {
+  if (!status) return;
+  const before = new Map(ids.map(id => [id, (APP.jobs.find(j => j.id === id) || {}).status]));
+  if (!await bulkRun(ids, "status", status)) return;
+  ids.forEach(id => APP.selected.delete(id));
+  const undo = async () => {
+    const groups = {};
+    before.forEach((st, id) => { if (st) (groups[st] = groups[st] || []).push(id); });
+    for (const [st, group] of Object.entries(groups)) await bulkRun(group, "status", st);
+    await loadBoard();
+  };
+  toast(`${plural(ids.length, "role")} moved to ${cap(status)}.`, { error: false, action: { label: "Undo", fn: undo } });
+  await loadBoard();
+}
+
+async function archiveJob(id) { await archiveIds([id]); go("board"); }
+async function restoreJob(id) { await restoreIds([id]); await openJob(id); }
+async function deleteJob(id) { if (await deleteIds([id])) go("board"); }
+async function quickArchive(id) { await archiveIds([id]); }
+async function quickRestore(id) { await restoreIds([id]); }
+async function quickDelete(id) { if (await deleteIds([id])) await loadBoard(); }
+
+const selIds = () => [...APP.selected];
+async function selArchive() { await archiveIds(selIds()); }
+async function selRestore() { await restoreIds(selIds()); }
+async function selDelete() { if (await deleteIds(selIds())) await loadBoard(); }
+async function selMove(status) { await moveIds(selIds(), status); }
+function selClear() { APP.selected.clear(); APP.lastClicked = null; paintSelection(); }
+
+function columnOf(j) { return STATUSES.includes(j.status) ? j.status : "interested"; }
+
+function visibleOrder() {
+  const rows = filtered();
+  if (APP.boardView === "table" || APP.showArchived) return sorted(rows).map(j => j.id);
+  return STATUSES.flatMap(st => rows.filter(j => columnOf(j) === st)).map(j => j.id);
+}
+
+function toggleSel(id) {
+  APP.selected.has(id) ? APP.selected.delete(id) : APP.selected.add(id);
+  APP.lastClicked = id; paintSelection();
+}
+
+function cardClick(e, id) {
+  if (e.ctrlKey || e.metaKey) { e.preventDefault(); toggleSel(id); return; }
+  if (e.shiftKey) {
+    e.preventDefault();
+    const order = visibleOrder();
+    const a = order.indexOf(APP.lastClicked ?? id), b = order.indexOf(id);
+    const [lo, hi] = a < 0 ? [b, b] : [Math.min(a, b), Math.max(a, b)];
+    order.slice(lo, hi + 1).forEach(x => APP.selected.add(x));
+    APP.lastClicked = id; paintSelection(); return;
+  }
+  if (APP.selected.size) { toggleSel(id); return; }
+  openJob(id);
+}
+
+function cardKey(e, id) {
+  if (e.key === "Enter") openJob(id);
+  else if (e.key === " ") { e.preventDefault(); toggleSel(id); }
+}
+
+function selectColumn(st) {
+  const ids = filtered().filter(j => columnOf(j) === st).map(j => j.id);
+  const all = ids.length && ids.every(id => APP.selected.has(id));
+  ids.forEach(id => all ? APP.selected.delete(id) : APP.selected.add(id));
+  paintSelection();
+}
+
+function columnSelectLabel(st) {
+  const ids = filtered().filter(j => columnOf(j) === st).map(j => j.id);
+  return ids.length && ids.every(id => APP.selected.has(id)) ? "Deselect" : "Select All";
+}
+
+function paintSelection() {
+  document.querySelectorAll("[data-id]").forEach(el => {
+    const on = APP.selected.has(+el.dataset.id);
+    el.classList.toggle("selected", on);
+    el.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  document.querySelectorAll("[data-colsel]").forEach(b => { b.textContent = columnSelectLabel(b.dataset.colsel); });
+  const bar = $("selbar"); if (bar) bar.innerHTML = selbar();
+}
+
+function selbar() {
+  const n = APP.selected.size;
+  if (!n) return "";
+  const actions = APP.showArchived
+    ? `<button class="btn btn-secondary btn-sm" onclick="selRestore()">Restore</button>
+       <button class="btn btn-destructive btn-sm" onclick="selDelete()">Delete Permanently…</button>`
+    : `<select class="input input-sm" aria-label="Move selected roles to" onchange="selMove(this.value)">
+         <option value="">Move to…</option>${STATUSES.map(st => `<option value="${st}">${cap(st)}</option>`).join("")}
+       </select>
+       <button class="btn btn-secondary btn-sm" onclick="selArchive()">Archive</button>
+       <button class="btn btn-destructive btn-sm" onclick="selDelete()">Delete…</button>`;
+  return `<div class="selbar card" role="toolbar" aria-label="Selected roles">
+    <span class="t-headline num">${n} selected</span>
+    ${actions}
+    <button class="btn btn-ghost btn-sm" onclick="selClear()">Clear</button>
+  </div>`;
+}
+
+async function toggleArchived() {
+  APP.showArchived = !APP.showArchived;
+  APP.selected.clear(); APP.lastClicked = null;
+  await loadBoard();
 }
 
 function pickUpload(jobId) {
@@ -330,7 +461,8 @@ function render() {
   else if (APP.view === "add") $("app").innerHTML = header() + viewAdd();
   else if (APP.view === "setup") { $("app").innerHTML = header() + viewSetup(); hydrateDocs(); }
   else $("app").innerHTML = header() + banner() + viewBoard();
-  if (APP.view === "board" && APP.boardView === "board") wireDrag();
+  if (APP.view === "board" && APP.boardView === "board" && !APP.showArchived) wireDrag();
+  if (APP.view === "board") paintSelection();
   if (APP.view === "setup" && APP.setupTab === "rubric") syncWeights();
   if (APP.view === "welcome" && WIZ[APP.wizStep].k === "rubric") syncWeights();
 }
@@ -399,8 +531,9 @@ function filterList(v) {
   const rows = filtered();
   const list = $("boardlist");
   if (list) {
-    list.innerHTML = APP.boardView === "board" ? board(rows) : table(rows);
-    if (APP.boardView === "board") wireDrag();
+    list.innerHTML = APP.boardView === "board" && !APP.showArchived ? board(rows) : table(rows);
+    if (APP.boardView === "board" && !APP.showArchived) wireDrag();
+    paintSelection();
   }
   const cnt = $("filtercount");
   if (cnt) cnt.textContent = `${rows.length} of ${APP.jobs.length}`;
@@ -430,13 +563,16 @@ function viewBoard() {
     </div>`).join("")}
   </div>`;
 
-  const toolbar = `<div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px 12px">
-    <div class="seg" role="radiogroup" aria-label="Layout">
+  const layout = APP.showArchived ? `<span class="t-headline">Archived Roles</span>` : `<div class="seg" role="radiogroup" aria-label="Layout">
       <label class="seg-opt"><input type="radio" name="bv" ${APP.boardView === "board" ? "checked" : ""} onchange="APP.boardView='board';render()"><span>Board</span></label>
       <label class="seg-opt"><input type="radio" name="bv" ${APP.boardView === "table" ? "checked" : ""} onchange="APP.boardView='table';render()"><span>Table</span></label>
-    </div>
+    </div>`;
+  const toolbar = `<div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px 12px">
+    ${layout}
     <input class="input input-search" type="search" aria-label="Filter roles" style="flex:1 1 180px;max-width:300px" placeholder="Company, title or track" value="${esc(APP.query)}" oninput="filterList(this.value)">
     <span id="filtercount" class="t-footnote num">${rows.length} of ${APP.jobs.length}</span>
+    <span class="t-footnote" style="color:var(--label-3)">Ctrl-click or Shift-click to select several</span>
+    <button class="btn btn-secondary btn-sm" style="margin-left:auto" onclick="toggleArchived()">${APP.showArchived ? "‹ Back to Board" : `Archived${s.archived ? ` (${s.archived})` : ""}`}</button>
   </div>`;
 
   const ingestRow = `<div class="card" style="display:flex;align-items:center;flex-wrap:wrap;gap:10px 12px;padding:10px 14px">
@@ -449,7 +585,8 @@ function viewBoard() {
   </div>`;
 
   return `<div style="padding:16px 20px 60px;display:flex;flex-direction:column;gap:14px">`
-    + strip + ingestRow + toolbar + `<div id="boardlist">${APP.boardView === "board" ? board(rows) : table(rows)}</div></div>`;
+    + (APP.showArchived ? "" : strip + ingestRow) + toolbar
+    + `<div id="boardlist">${APP.boardView === "board" && !APP.showArchived ? board(rows) : table(rows)}</div><div id="selbar"></div></div>`;
 }
 
 function emptyBoard() {
@@ -472,6 +609,7 @@ function board(rows) {
       <div style="display:flex;align-items:baseline;gap:8px;padding:4px 6px 10px">
         <span class="t-headline" style="text-transform:capitalize">${st}</span>
         <span class="t-footnote num" style="margin-left:auto">${byStatus[st].length}</span>
+        ${byStatus[st].length ? `<button class="btn btn-ghost btn-sm colsel" data-colsel="${st}" aria-label="Select all ${st} roles" onclick="selectColumn('${st}')">${columnSelectLabel(st)}</button>` : ""}
       </div>
       <div style="display:flex;flex-direction:column;gap:8px">
         ${byStatus[st].map(j => card(j)).join("")}
@@ -481,9 +619,9 @@ function board(rows) {
 }
 
 function card(j) {
-  return `<div class="jobcard card" draggable="true" data-id="${j.id}" tabindex="0" role="button"
+  return `<div class="jobcard card" draggable="true" data-id="${j.id}" tabindex="0" role="button" aria-selected="false"
       aria-label="${esc(j.company)}, ${esc(j.title)}, fit ${scoreLabel(j.fit_score)}"
-      onclick="openJob(${j.id})" onkeydown="if(event.key==='Enter'){openJob(${j.id})}">
+      onclick="cardClick(event, ${j.id})" onkeydown="cardKey(event, ${j.id})">
     <div style="display:flex;align-items:flex-start;gap:10px">
       <div style="flex:1;min-width:0">
         <div class="t-headline" style="overflow-wrap:anywhere">${esc(j.company)}</div>
@@ -497,7 +635,7 @@ function card(j) {
         ${j.location ? `<span class="tag tag-neutral">${esc(j.location)}</span>` : ""}
         ${resumeTag(j)}
       </div>
-      <button class="btn btn-icon qdel" aria-label="Delete role" title="Delete role" onclick="event.stopPropagation();quickDelete(${j.id})">✕</button>
+      <button class="btn btn-icon qdel" aria-label="Archive role" title="Archive role" onclick="event.stopPropagation();quickArchive(${j.id})">✕</button>
     </div>
   </div>`;
 }
@@ -513,8 +651,21 @@ function sorted(rows) {
   const f = SORT_KEYS[APP.sort.key]; if (!f) return rows;
   return [...rows].sort((a, b) => (f(a) > f(b) ? 1 : f(a) < f(b) ? -1 : 0) * APP.sort.dir);
 }
+function rowActions(j) {
+  return APP.showArchived
+    ? `<button class="btn btn-sm btn-secondary" onclick="event.stopPropagation();quickRestore(${j.id})">Restore</button> <button class="btn btn-icon qdel" aria-label="Delete role permanently" title="Delete permanently" onclick="event.stopPropagation();quickDelete(${j.id})">✕</button>`
+    : `<button class="btn btn-icon qdel" aria-label="Archive role" title="Archive role" onclick="event.stopPropagation();quickArchive(${j.id})">✕</button>`;
+}
+
+function emptyArchive() {
+  return `<div class="card" style="text-align:center;padding:56px 24px">
+    <div class="t-title-3">No Archived Roles</div>
+    <div class="t-subhead" style="color:var(--label-2);margin:6px auto 0;max-width:52ch">Roles you archive land here, off the board but kept. Restore one any time, or delete it permanently.</div>
+  </div>`;
+}
+
 function table(rows) {
-  if (!APP.jobs.length) return emptyBoard();
+  if (!APP.jobs.length) return APP.showArchived ? emptyArchive() : emptyBoard();
   rows = sorted(rows);
   const th = (key, label, style = "") => {
     const on = APP.sort.key === key, dir = APP.sort.dir > 0 ? "ascending" : "descending";
@@ -523,7 +674,7 @@ function table(rows) {
   return `<div class="group" style="overflow-x:auto"><table class="table">
     <thead><tr>${th("id", "#", "width:44px")}${th("company", "Company")}${th("title", "Role")}${th("track", "Track")}${th("location", "Location")}${th("fit", "Fit", "text-align:center")}${th("status", "Status")}<th>Resume</th><th><span class="sr-only">Actions</span></th></tr></thead>
     <tbody>
-      ${rows.map(j => `<tr style="cursor:pointer" tabindex="0" onclick="openJob(${j.id})" onkeydown="if(event.key==='Enter'){openJob(${j.id})}">
+      ${rows.map(j => `<tr style="cursor:pointer" tabindex="0" data-id="${j.id}" aria-selected="false" onclick="cardClick(event, ${j.id})" onkeydown="cardKey(event, ${j.id})">
         <td class="t-footnote num">${j.id}</td>
         <td style="font-weight:600">${esc(j.company)}</td>
         <td>${esc(j.title)}</td>
@@ -532,7 +683,7 @@ function table(rows) {
         <td style="text-align:center;padding-block:6px">${fitRing(j.fit_score, 32)}</td>
         <td><span class="tag tag-neutral" style="text-transform:capitalize">${esc(j.status)}</span></td>
         <td>${resumeTag(j) || '<span class="t-footnote">—</span>'}</td>
-        <td style="text-align:right;white-space:nowrap"><button class="btn btn-icon qdel" aria-label="Delete role" title="Delete role" onclick="event.stopPropagation();quickDelete(${j.id})">✕</button> <span aria-hidden="true" style="color:var(--label-3);font-size:1.125rem">›</span></td>
+        <td style="text-align:right;white-space:nowrap">${rowActions(j)} <span aria-hidden="true" style="color:var(--label-3);font-size:1.125rem">›</span></td>
       </tr>`).join("")}
     </tbody>
   </table></div>`;
@@ -545,7 +696,12 @@ function wireDrag() {
   document.querySelectorAll(".col-drop").forEach(col => {
     col.addEventListener("dragover", e => { e.preventDefault(); col.classList.add("over"); });
     col.addEventListener("dragleave", () => col.classList.remove("over"));
-    col.addEventListener("drop", e => { e.preventDefault(); col.classList.remove("over"); setStatus(+e.dataTransfer.getData("text/plain"), col.dataset.status); });
+    col.addEventListener("drop", e => {
+      e.preventDefault(); col.classList.remove("over");
+      const id = +e.dataTransfer.getData("text/plain");
+      if (APP.selected.has(id) && APP.selected.size > 1) moveIds(selIds(), col.dataset.status);
+      else setStatus(id, col.dataset.status);
+    });
   });
 }
 
@@ -572,7 +728,10 @@ function viewJob() {
       </div>
       <div style="width:180px;display:flex;flex-direction:column;gap:8px">
         <button class="btn ${j.resumes.length ? "btn-secondary" : "btn-primary"} btn-block" onclick="tailor(${j.id})" ${APP.tailoring ? "disabled" : ""}>${APP.tailoring ? "Tailoring…" : (j.resumes.length ? "Re-tailor Resume" : "Tailor Resume")}</button>
-        <button class="btn btn-destructive btn-block" onclick="archiveJob(${j.id})">Delete Role</button>
+        ${j.archived_at
+          ? `<button class="btn btn-secondary btn-block" onclick="restoreJob(${j.id})">Restore Role</button>`
+          : `<button class="btn btn-secondary btn-block" onclick="archiveJob(${j.id})">Archive Role</button>`}
+        <button class="btn btn-destructive btn-block" onclick="deleteJob(${j.id})">Delete Role…</button>
       </div>
     </div>
     <div style="display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:16px 4px">
@@ -750,6 +909,7 @@ const SETUP_TABS = [
   ["prefs", "Ideal job"],
   ["rubric", "Fit criteria"],
   ["sources", "Email sources"],
+  ["archive", "Archiving"],
 ];
 
 function setupTab(t) { APP.setupTab = t; localStorage.setItem("setupTab", t); render(); }
@@ -760,7 +920,7 @@ function paneHead(title, blurb) {
 }
 
 // Which "needs" flag lights the dot on each tab.
-const TAB_NEEDS = { key: ["key"], gmail: ["gmail"], profile: ["profile", "fact_bank"], prefs: [], rubric: [], sources: ["sources"] };
+const TAB_NEEDS = { key: ["key"], gmail: ["gmail"], profile: ["profile", "fact_bank"], prefs: [], rubric: [], sources: ["sources"], archive: [] };
 
 function viewSetup() {
   if (!APP.setup) return `<div style="padding:40px 20px;color:var(--label-2)">Loading settings…</div>`;
@@ -768,7 +928,7 @@ function viewSetup() {
   const nav = `<nav class="sidebar" aria-label="Setup sections">
     ${SETUP_TABS.map(([k, label]) => `<button class="sidebar-item${APP.setupTab === k ? " on" : ""}" ${APP.setupTab === k ? 'aria-current="page"' : ""} onclick="setupTab('${k}')">${esc(label)}${TAB_NEEDS[k].some(n => needs[n]) ? `<span class="dot" aria-label="needs attention"></span>` : ""}</button>`).join("")}
   </nav>`;
-  const panes = { key: paneKey, gmail: paneGmail, profile: paneProfile, prefs: panePrefs, rubric: paneRubric, sources: paneSources };
+  const panes = { key: paneKey, gmail: paneGmail, profile: paneProfile, prefs: panePrefs, rubric: paneRubric, sources: paneSources, archive: paneArchive };
   return `<div class="setup">${nav}<div style="min-width:0">${panes[APP.setupTab]()}</div></div>`;
 }
 
@@ -1107,6 +1267,29 @@ function panePrefs() {
       <button class="btn btn-primary" onclick="savePrefs()">Save Preferences</button>
       <span class="t-footnote" style="margin-left:auto">Applies to new scores. Use Rescore Board under Fit criteria to re-apply.</span>
     </div>`;
+}
+
+function paneArchive() {
+  const days = APP.setup.auto_archive_rejected_days;
+  return paneHead("Archiving",
+    `Archived roles leave the board but are kept, so the same job showing up in a later alert email stays archived instead of coming back. Open them from the Archived button on the board.`)
+    + `<div class="card" style="padding:20px 24px"><div class="field" style="max-width:360px">
+      <label for="a_days">Auto-archive rejected roles after (days)</label>
+      <input id="a_days" class="input" type="number" min="0" step="1" value="${days}">
+      <div class="t-footnote" style="margin-top:6px">A role that has sat in Rejected this long is archived when the app starts and after each pipeline run. Set 0 to turn this off.</div>
+    </div></div>
+    <div style="margin-top:16px"><button class="btn btn-primary" onclick="saveArchive()">Save</button></div>`;
+}
+
+async function saveArchive() {
+  const raw = val("a_days");
+  const days = Number(raw);
+  if (raw === "" || !Number.isInteger(days) || days < 0) { toast("Enter a whole number of days, 0 or more.", { error: true }); return; }
+  try {
+    await api("/api/settings/archive", jsonReq("PUT", { auto_archive_rejected_days: days }));
+    await loadSetup(false);
+    toast(days ? `Rejected roles will be archived after ${plural(days, "day")}.` : "Auto-archive is off.", { error: false });
+  } catch (e) { toast("Could not save: " + errMsg(e), { error: true }); }
 }
 
 async function savePrefs() {
@@ -1549,7 +1732,8 @@ document.addEventListener("keydown", e => {
   if ((e.metaKey || e.ctrlKey) && e.key === "," && APP.setupDone) { e.preventDefault(); go("setup"); return; }
   if (e.key === "/" && !typing && APP.view === "board") {
     const f = document.querySelector(".input-search"); if (f) { e.preventDefault(); f.focus(); }
-  } else if (e.key === "Escape" && !typing && (APP.view === "job" || APP.view === "add")) { go("board"); }
+  } else if (e.key === "Escape" && !typing && APP.view === "board" && APP.selected.size) { selClear(); }
+  else if (e.key === "Escape" && !typing && (APP.view === "job" || APP.view === "add")) { go("board"); }
 });
 </script>
 </body>
