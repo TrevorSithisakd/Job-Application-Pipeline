@@ -75,7 +75,7 @@ def start(return_to: str = "settings") -> str:
         access_type="offline",
         # Google only returns a refresh token on the first consent for a client.
         # Forcing the consent screen means re-connecting after an expiry (which
-        # happens weekly while the app is in Testing) actually yields a new one.
+        # happens weekly if the Google project is in Testing) yields a new one.
         prompt="consent",
         include_granted_scopes="true",
     )

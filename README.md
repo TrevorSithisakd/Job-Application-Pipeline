@@ -16,29 +16,27 @@ never leave it — none of that is in this repository (see [Privacy](#privacy)).
 If someone sent you `JobPipeline-win64.zip`, this is all you need. No Python,
 no terminal.
 
-1. **Before you start**, send the person who gave you the app the Gmail address
-   you will use. Google only lets addresses they have added sign in.
-2. **Unzip** the file anywhere (Desktop is fine) and open the `JobPipeline`
+1. **Unzip** the file anywhere (Desktop is fine) and open the `JobPipeline`
    folder.
-3. **Double-click `JobPipeline.exe`.** Windows may say *"Windows protected your
+2. **Double-click `JobPipeline.exe`.** Windows may say *"Windows protected your
    PC"* because the app isn't signed. Click **More info**, then **Run anyway**.
    Your browser opens on the setup screen.
-4. **Follow the setup steps.** Four are required:
+3. **Follow the setup steps.** Four are required:
    - **AI provider:** the app uses an AI service to read and score jobs. The
      default is DeepSeek: create an account at
      [platform.deepseek.com](https://platform.deepseek.com), add a few dollars of
      credit, make a key under *API keys*, and paste it in. Then press
      **Save Models and Test**.
-   - **Gmail:** press **Connect Gmail…** and sign in. Google warns that the app
-     *"hasn't been verified"*. Click **Continue**: the app only asks to read
-     mail, never to send or delete it. You will need to reconnect about once a
-     week; a banner tells you when.
+   - **Gmail:** press **Connect Gmail…** and sign in. Google warns *"Google
+     hasn't verified this app"*. Click **Advanced**, then **Go to Job
+     Pipeline**: the app only asks to read mail, never to send or delete it. If
+     Google ever asks you to sign in again, a banner tells you.
    - **Profile and fact bank:** upload your current resume to build the fact
      bank, check every line, and save. Check the name and contact line it fills
      in for the top of your resumes and press **Save Header**. Replace the
      example profile with a few lines about you and what you want.
    - The last three steps (ideal job, fit criteria, email sources) are optional.
-5. **Use the board.** Press **Run Pipeline** to pull the last few days of job
+4. **Use the board.** Press **Run Pipeline** to pull the last few days of job
    alerts. Open a role to paste the full job description and press **Tailor
    Resume**. Ctrl-click or Shift-click roles to select several, then archive,
    delete or move them together. Archived roles stay under **Archived** until
@@ -247,17 +245,23 @@ you to Google's own sign-in page for **read-only** Gmail access and returns to
 the app, which stores the token in `token.json`. No terminal, and this app never
 sees your password.
 
-Tokens for an app in Google's "Testing" mode expire after about 7 days. When that
-happens the board keeps working and a **Reconnect Gmail** banner appears — you are
-never sent back through setup.
+If Google revokes access (a password change, or every 7 days while the Google
+project is in Testing mode), the board keeps working and a **Reconnect Gmail**
+banner appears — you are never sent back through setup.
 
 Supplying your own Google client (only needed if you are not using a build that
 bundles one):
 1. In the [Google Cloud Console](https://console.cloud.google.com/): create a
    project and enable the **Gmail API**.
-2. **OAuth consent screen** → External, publishing status **Testing**. Add the
-   scope `.../auth/gmail.readonly`, and add every person who will use the app
-   (including yourself) under **Test users**. Google blocks anyone not listed.
+2. **OAuth consent screen** (Google Auth Platform) → audience **External**. Add
+   the scope `.../auth/gmail.readonly`. Then choose a publishing status:
+   - **In production** (recommended): under **Audience**, press **Publish app**.
+     Anyone with a Google account can sign in, and access does not expire
+     weekly. Until Google verifies the app, users see *"Google hasn't verified
+     this app"* and click through it, and at most 100 people can ever sign in
+     to the project (the count never resets).
+   - **Testing**: only people you add under **Test users** (up to 100) can sign
+     in, and everyone has to reconnect every 7 days.
 3. **Credentials → Create credentials → OAuth client ID → Web application.**
    Under *Authorised redirect URIs* add exactly:
    `http://127.0.0.1:8000/api/auth/google/callback`
@@ -311,9 +315,10 @@ window. Their data lives in `%APPDATA%\JobPipeline`, so it survives replacing
 the app folder with a newer build.
 
 Two things to know before sending it:
-- Whoever's `credentials.json` is bundled owns the Google project, and **every
-  user's Gmail address must be added as a Test user** on its OAuth consent
-  screen, or Google blocks their sign-in.
+- Whoever's `credentials.json` is bundled owns the Google project. Publish it
+  (**In production**, see Gmail access above) so anyone can sign in; at most 100
+  people ever can until Google verifies the app. In **Testing**, every user's
+  Gmail address must be added as a Test user first.
 - The .exe is unsigned, so Windows SmartScreen shows "unknown publisher" on
   first launch (**More info → Run anyway**).
 
@@ -385,8 +390,11 @@ app folder.
   in later alert emails, and a new email isn't one the app has seen. Archive keeps
   the role's record, so a repeat stays archived. Use archive for "never show me
   this again" and delete for "drop the data".
-- **Gmail access expires weekly** while the Google project is in Testing mode; a
-  banner asks you to reconnect, and the board keeps working meanwhile.
+- **Gmail access** lasts until Google revokes it (or 7 days while the Google
+  project is in Testing mode); a banner asks you to reconnect, and the board
+  keeps working meanwhile.
+- **Unverified Google app.** Until the Google project is verified, users see a
+  warning when connecting Gmail, and at most 100 people can ever sign in to it.
 - **One-page fit** uses a dependency-free height estimator, so it runs anywhere.
 - Tailoring makes two quality-tier LLM calls per resume; fit-scoring makes one
   cheap call per new job.

@@ -34,8 +34,9 @@ def _sender_query() -> str:
 def _load_creds() -> Credentials | None:
     """The saved Gmail token, refreshed silently if needed, or None.
 
-    Google expires refresh tokens after ~7 days for apps still in "testing", so
-    a failed refresh is expected, not exceptional: it means "reconnect".
+    Google revokes refresh tokens after a password change, when the user removes
+    the app's access, and after 7 days while the Google project is in Testing.
+    A failed refresh is expected, not exceptional: it means "reconnect".
     """
     if not TOKEN_FILE.exists():
         return None
