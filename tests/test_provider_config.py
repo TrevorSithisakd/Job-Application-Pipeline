@@ -19,10 +19,8 @@ import os
 import pytest
 from pydantic import ValidationError
 
-import llm
-import paths
-import settings
-from schemas import LLMModels
+from jobpipe import llm, paths, settings
+from jobpipe.schemas import LLMModels
 
 
 @pytest.fixture(autouse=True)

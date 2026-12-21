@@ -13,13 +13,9 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-import api
-import db
-import llm
-import paths
-import settings
-from schemas import FactBankDoc, FactItem, FactSection
-from stages import factbank, ingest
+from jobpipe import api, db, llm, paths, settings
+from jobpipe.schemas import FactBankDoc, FactItem, FactSection
+from jobpipe.stages import factbank, ingest
 
 
 @pytest.fixture
@@ -128,6 +124,12 @@ def test_settings_never_returns_the_key_itself(client, monkeypatch):
     assert body["key"]["configured"] is True
 
 
+def test_health_and_settings_report_the_version(client):
+    import jobpipe
+    assert client.get("/api/health").json()["version"] == jobpipe.__version__
+    assert client.get("/api/settings").json()["version"] == jobpipe.__version__
+
+
 def test_needs_flags_drive_the_first_run_banner(client):
     needs = client.get("/api/settings").json()["needs"]
     assert needs == {"key": True, "profile": True, "fact_bank": True,
@@ -145,7 +147,7 @@ def test_resume_header_round_trips_and_clears_its_need(client):
 
 def test_tailor_without_a_resume_header_is_a_clear_400(client, monkeypatch):
     """Refused before any paid call, with a message that says where to fix it."""
-    from stages import tailor as tailor_stage
+    from jobpipe.stages import tailor as tailor_stage
 
     def no_llm(*a, **k):
         raise AssertionError("no LLM call may happen without a resume header")
@@ -321,7 +323,7 @@ def test_scan_surfaces_a_worker_error_instead_of_hanging(client, monkeypatch):
 def _seed_job(company="ACME", scored=True):
     # Distinct companies matter: db.upsert_job dedupes on normalised
     # company + title, so two identical seeds would collapse into one row.
-    from schemas import FitScore, Job
+    from jobpipe.schemas import FitScore, Job
     jid = db.upsert_job("e1", Job(source="manual", company=company,
                                   title="Data Scientist", jd_text="jd"))
     if scored:
@@ -344,7 +346,7 @@ def test_rescore_without_a_key_is_refused_up_front(client, monkeypatch):
 
 
 def test_rescore_applies_the_new_criteria(client, monkeypatch):
-    from schemas import FitScore
+    from jobpipe.schemas import FitScore
     jid = _seed_job()
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
     monkeypatch.setattr(api.fitscore, "fit_score", lambda job: FitScore(
@@ -359,7 +361,7 @@ def test_rescore_applies_the_new_criteria(client, monkeypatch):
 def test_one_bad_job_does_not_abandon_the_batch(client, monkeypatch):
     """Same isolation as pipeline.run(): a thin JD or a transient API error must
     not discard the rest of the run."""
-    from schemas import FitScore
+    from jobpipe.schemas import FitScore
     _seed_job("Breaks Inc")
     _seed_job("Works Inc")
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")

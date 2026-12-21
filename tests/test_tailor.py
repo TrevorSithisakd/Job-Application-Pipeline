@@ -14,11 +14,10 @@ from pathlib import Path
 
 import pytest
 
-import db
-import settings
-from schemas import (AppSettings, Job, ResumeDraft, ResumeHeader, ResumeProject,
+from jobpipe import db, settings
+from jobpipe.schemas import (AppSettings, Job, ResumeDraft, ResumeHeader, ResumeProject,
                      SkillLine, ExpItem, GroundingReport, ClaimVerdict)
-from stages import tailor
+from jobpipe.stages import tailor
 
 
 # A canned draft standing in for the drafting LLM. One bullet is deliberately an
@@ -87,7 +86,7 @@ def temp_fact_bank(tmp_path, monkeypatch):
     fb = tmp_path / "fact_bank.md"
     fb.write_text("- Ran walk-forward cross-validation on a forecasting project.\n",
                   encoding="utf-8")
-    monkeypatch.setattr("stages.tailor.FACT_BANK_FILE", fb)
+    monkeypatch.setattr("jobpipe.stages.tailor.FACT_BANK_FILE", fb)
     return fb
 
 
@@ -108,7 +107,7 @@ def temp_db(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "RESUMES_DIR", tmp_path / "resumes")
     # render.py binds its own RESUMES_DIR at import, so patch it too or the docx
     # would be written into the real data/resumes during tests.
-    monkeypatch.setattr("stages.render.RESUMES_DIR", tmp_path / "resumes")
+    monkeypatch.setattr("jobpipe.stages.render.RESUMES_DIR", tmp_path / "resumes")
     db.init()
     job_id = db.upsert_job("email-1", Job(
         source="seek-alert", company="ACME", title="Data Scientist",

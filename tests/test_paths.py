@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-import paths
+from jobpipe import paths
 
 
 # --- _resolve_data_dir: precedence ------------------------------------------
@@ -150,5 +150,8 @@ def test_data_dir_exists_after_import():
     reason="only meaningful for a plain dev checkout with no override",
 )
 def test_dev_run_keeps_data_in_the_checkout():
-    """Guard against the frozen branch leaking into the dev setup."""
-    assert paths.DATA_DIR == Path(paths.__file__).resolve().parent
+    """Guard against the frozen branch leaking into the dev setup: code lives in
+    the jobpipe/ package, the developer's data at the top of the checkout."""
+    package = Path(paths.__file__).resolve().parent
+    assert paths.APP_DIR == package
+    assert paths.DATA_DIR == package.parent

@@ -9,9 +9,9 @@ import sqlite3
 
 import pytest
 
-import db
-from schemas import Job, JobList
-from stages import extract
+from jobpipe import db
+from jobpipe.schemas import Job, JobList
+from jobpipe.stages import extract
 
 
 def _job(title: str, url: str | None = None, company: str = "Co") -> Job:

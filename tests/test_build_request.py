@@ -17,10 +17,9 @@ from types import MappingProxyType
 
 import pytest
 
-import llm
-import providers
-from providers import Profile
-from schemas import LLMModels
+from jobpipe import llm, providers
+from jobpipe.providers import Profile
+from jobpipe.schemas import LLMModels
 
 MODELS = LLMModels(cheap="fast-model", quality="writing-model")
 DEEPSEEK = providers.profile_for("https://api.deepseek.com")
@@ -155,7 +154,7 @@ class FakeClient:
 def test_call_llm_sends_what_build_request_returns(monkeypatch):
     fake = FakeClient()
     monkeypatch.setattr(llm, "_get_client", lambda: fake)
-    monkeypatch.setattr("settings.load", lambda: type("S", (), {"llm_models": MODELS}))
+    monkeypatch.setattr("jobpipe.settings.load", lambda: type("S", (), {"llm_models": MODELS}))
 
     assert llm.call_llm("Extract.", "Email", tier="quality", json_mode=True) == "ok"
     assert fake.sent["model"] == "writing-model"

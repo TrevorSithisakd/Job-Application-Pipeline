@@ -5,8 +5,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-import db
-from schemas import Job
+from jobpipe import db
+from jobpipe.schemas import Job
 
 NOW = datetime(2026, 12, 21, 12, 0, 0, tzinfo=timezone.utc)
 

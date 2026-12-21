@@ -10,15 +10,15 @@ venv/
 .venv/
 env/
 
-# Personal data
-data/profile.md
-data/fact_bank.md
-data/settings.json
-data/resumes/
+# Personal data (anywhere: the app writes these into whichever folder holds its data)
+**/data/profile.md
+**/data/fact_bank.md
+**/data/settings.json
+**/data/resumes/
 debug_out/
 HANDOFF.md
 
-# Windows build output (python build_exe.py) — regenerated, and the zip is large
+# Windows build output (python scripts/build_exe.py) — regenerated, and the zip is large
 build/
 dist/
 *.zip

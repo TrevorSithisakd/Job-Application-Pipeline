@@ -11,12 +11,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-import api
-import db
-import google_auth
-import llm
-import paths
-import settings
+from jobpipe import api, db, google_auth, llm, paths, settings
 
 
 class FakeFlow:
