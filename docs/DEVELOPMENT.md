@@ -153,10 +153,10 @@ window. Their data lives in `%APPDATA%\JobPipeline`, so it survives replacing
 the app folder with a newer build.
 
 Two things to know before sending it:
-- Whoever's `credentials.json` is bundled owns the Google project. Publish it
-  (**In production**, see [Google setup](GOOGLE_SETUP.md)) so anyone can sign in; at most 100
-  people ever can until Google verifies the app. In **Testing**, every user's
-  Gmail address must be added as a Test user first.
+- Whoever's `credentials.json` is bundled owns the Google project. While it is
+  in **Testing**, add every user's Gmail address as a Test user (up to 100)
+  before they connect, and expect them to reconnect weekly. Publishing it
+  removes both (see [Google setup](GOOGLE_SETUP.md)).
 - The .exe is unsigned, so Windows SmartScreen shows "unknown publisher" on
   first launch (**More info → Run anyway**).
 
@@ -171,15 +171,16 @@ merged commit with the same version:
 ```bash
 git checkout main
 git pull
-git tag v1.0.0
-git push origin v1.0.0
+git tag v0.1.0-alpha
+git push origin v0.1.0-alpha
 ```
 
 The **Release** workflow runs the tests on Windows, builds the app, and
 publishes `JobPipeline-win64.zip` on the
 [Releases page](https://github.com/TrevorSithisakd/Job-Application-Pipeline/releases)
 with that version's CHANGELOG section as its notes. It refuses a tag that
-doesn't match `__version__`. The bundled Google client comes from the
+doesn't match `__version__`. A version with a suffix (`-alpha`, `-beta`, `-rc1`)
+is published as a **pre-release**. The bundled Google client comes from the
 `GOOGLE_CREDENTIALS_JSON` repository secret (the whole `credentials.json`);
 without it the build still works, but Connect Gmail can't sign in.
 
@@ -245,7 +246,8 @@ Gmail token, profile and fact bank into a temp folder and deletes it afterwards.
   project is in Testing mode); a banner asks you to reconnect, and the board
   keeps working meanwhile.
 - **Unverified Google app.** Until the Google project is verified, users see a
-  warning when connecting Gmail, and at most 100 people can ever sign in to it.
+  warning when connecting Gmail. In Testing only listed test users (up to 100)
+  can sign in; once published, at most 100 people ever can.
 - **One-page fit** uses a dependency-free height estimator, so it runs anywhere.
 - Tailoring makes two quality-tier LLM calls per resume; fit-scoring makes one
   cheap call per new job.

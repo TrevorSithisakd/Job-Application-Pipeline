@@ -28,6 +28,12 @@ def test_section_is_the_body_up_to_the_next_version():
     assert release_notes.section(CHANGELOG, "1.0.0") == "- First release.\n"
 
 
+def test_a_pre_release_version_is_matched_exactly():
+    text = "## 0.1.0-alpha\n\n- Alpha.\n\n## 0.1.0\n\n- Final.\n"
+    assert release_notes.section(text, "0.1.0-alpha") == "- Alpha.\n"
+    assert release_notes.section(text, "0.1.0") == "- Final.\n"
+
+
 def test_a_missing_version_has_no_notes():
     assert release_notes.section(CHANGELOG, "2.0.0") is None
     assert release_notes.section(CHANGELOG, "1.0") is None

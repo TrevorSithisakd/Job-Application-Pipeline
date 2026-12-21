@@ -5,7 +5,10 @@
 <p align="center"><strong>Turns your job-alert inbox into tailored, fact-checked resumes.</strong><br>
 Runs on your computer. Your inbox, resumes and keys never leave it.</p>
 
-<p align="center"><a href="https://github.com/TrevorSithisakd/Job-Application-Pipeline/releases/latest"><strong>Download for Windows</strong></a>
+<p align="center"><em>Alpha: early and still changing. Expect rough edges, and please
+<a href="https://github.com/TrevorSithisakd/Job-Application-Pipeline/issues">report problems</a>.</em></p>
+
+<p align="center"><a href="https://github.com/TrevorSithisakd/Job-Application-Pipeline/releases"><strong>Download for Windows</strong></a>
 &nbsp;·&nbsp; <a href="docs/DEVELOPMENT.md">Run from source</a>
 &nbsp;·&nbsp; <a href="CHANGELOG.md">What's new</a></p>
 
@@ -19,28 +22,31 @@ download a `.docx`.**
 
 No Python, no terminal.
 
-1. **Download** `JobPipeline-win64.zip` from the
-   [latest release](https://github.com/TrevorSithisakd/Job-Application-Pipeline/releases/latest)
+1. **Before you start**, send the person who shared the app with you the Gmail
+   address you will use. While the app is in Google's Testing mode, Google only
+   lets addresses they have added sign in.
+2. **Download** `JobPipeline-win64.zip` from the
+   [Releases page](https://github.com/TrevorSithisakd/Job-Application-Pipeline/releases) (the newest version is at the top)
    and **unzip** it anywhere (Desktop is fine). Open the `JobPipeline` folder.
-2. **Double-click `JobPipeline.exe`.** Windows may say *"Windows protected your
+3. **Double-click `JobPipeline.exe`.** Windows may say *"Windows protected your
    PC"* because the app isn't signed. Click **More info**, then **Run anyway**.
    Your browser opens on the setup screen.
-3. **Follow the setup steps.** Four are required:
+4. **Follow the setup steps.** Four are required:
    - **AI provider:** the app uses an AI service to read and score jobs. The
      default is DeepSeek: create an account at
      [platform.deepseek.com](https://platform.deepseek.com), add a few dollars of
      credit, make a key under *API keys*, and paste it in. Then press
      **Save Models and Test**.
-   - **Gmail:** press **Connect Gmail…** and sign in. Google warns *"Google
-     hasn't verified this app"*. Click **Advanced**, then **Go to Job
-     Pipeline**: the app only asks to read mail, never to send or delete it. If
-     Google ever asks you to sign in again, a banner tells you.
+   - **Gmail:** press **Connect Gmail…** and sign in. Google warns that the app
+     *"hasn't been verified"*. Click **Continue**: the app only asks to read
+     mail, never to send or delete it. You will need to reconnect about once a
+     week; a banner tells you when.
    - **Profile and fact bank:** upload your current resume to build the fact
      bank, check every line, and save. Check the name and contact line it fills
      in for the top of your resumes and press **Save Header**. Replace the
      example profile with a few lines about you and what you want.
    - The last three steps (ideal job, fit criteria, email sources) are optional.
-4. **Use the board.** Press **Run Pipeline** to pull the last few days of job
+5. **Use the board.** Press **Run Pipeline** to pull the last few days of job
    alerts. Open a role to paste the full job description and press **Tailor
    Resume**. Ctrl-click or Shift-click roles to select several, then archive,
    delete or move them together. Archived roles stay under **Archived** until

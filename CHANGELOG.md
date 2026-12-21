@@ -3,9 +3,12 @@
 Each version's section becomes the notes of its GitHub release. Add a section
 here before tagging a new version (see [Publish a release](docs/DEVELOPMENT.md#publish-a-release)).
 
-## 1.0.0
+## 0.1.0-alpha
 
-The first release.
+The first alpha: everything below works, but it has had little use outside the
+developer's own PC. Expect rough edges, and please report problems as
+[issues](https://github.com/TrevorSithisakd/Job-Application-Pipeline/issues).
+Gmail sign-in is limited to people added as test users, who reconnect weekly.
 
 - **Find roles:** reads job-alert emails from Gmail (read-only), extracts every
   posting from digest emails, and skips emails and roles it has already handled.
