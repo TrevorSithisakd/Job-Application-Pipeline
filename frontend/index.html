@@ -259,7 +259,11 @@ async function tailor(id) {
     const res = await api(`/api/jobs/${id}/tailor`, { method: "POST" });
     const fit = res.pages === 1 ? "1 page" : `${res.pages} pages`;
     toast(`v${res.version} drafted — ${fit} · ${res.grounded ? "grounded" : res.flagged.length + " flagged"}`);
-  } catch (e) { toast("Tailoring failed — check the server console."); }
+  } catch (e) {
+    let msg = "Tailoring failed — check the server console.";
+    try { msg = JSON.parse(e.message).detail || msg; } catch (_) {}
+    toast(String(msg).slice(0, 160), { error: true });
+  }
   finally { clearInterval(timer); APP.tailoring = false; await openJob(id); }
 }
 
@@ -494,6 +498,7 @@ const NEEDS_COPY = {
   key: ["No AI provider", "Nothing can score or draft until an AI provider and its key are set up."],
   profile: ["Profile is the demo persona", "Fit scores are being judged against someone else's CV."],
   fact_bank: ["Fact bank is the demo persona", "Tailored resumes would be grounded in facts that aren't yours."],
+  resume_header: ["No name for your resumes", "Tailored resumes need your name and contact line at the top."],
   // Expected roughly weekly: Google expires refresh tokens for apps still in
   // Testing after 7 days. It is a banner, never the wizard again — see
   // settings.setup_status().
@@ -800,7 +805,7 @@ function resumePane() {
       <label class="seg-opt"><input type="radio" name="rt" ${APP.rtab === "preview" ? "checked" : ""} onchange="APP.rtab='preview';render()"><span>Preview</span></label>
       <label class="seg-opt"><input type="radio" name="rt" ${APP.rtab === "grounding" ? "checked" : ""} onchange="APP.rtab='grounding';render()"><span>Grounding (${flags.length} Flagged)</span></label>
     </div>
-    ${APP.rtab === "preview" ? resumePreview(r.draft) : grounding(r)}
+    ${APP.rtab === "preview" ? resumePreview(r.draft, r.header) : grounding(r)}
     <div class="t-footnote" style="margin-top:12px">AI-drafted from your fact bank. The grounding check catches claims the fact bank doesn't support, not every error — read every line before you approve.</div>`}`;
 }
 
@@ -815,13 +820,15 @@ function uploadedView(r) {
 
 // A sheet of paper, not app chrome: fixed white page, Calibri, and the navy and
 // grey the .docx renderer uses (stages/render.py), in both appearances.
-function resumePreview(d) {
+function resumePreview(d, header) {
+  const h = header || {};
   if (!d) return `<div class="text-muted" style="padding:20px">Draft file unavailable.</div>`;
   const NAVY = "#1f3864", GREY = "#444444";
   const secHead = (t) => `<div style="font-weight:700;font-size:0.8125rem;color:${NAVY};margin:16px 0 6px;border-bottom:1px solid #c9ced8;padding-bottom:3px">${t}</div>`;
   return `<div class="paper" style="background:#fff;color:#111;font-family:Calibri,Carlito,'Segoe UI',sans-serif;border-radius:4px;padding:30px 34px;box-shadow:var(--shadow-raised)">
-    <div style="font-weight:700;font-size:1.5rem;color:${NAVY}">Trevor Sithisakd</div>
+    <div style="font-weight:700;font-size:1.5rem;color:${NAVY}">${esc(h.name || "Your Name")}</div>
     <div style="font-weight:700;font-size:0.8125rem;color:${GREY};margin-top:2px">${esc(d.tagline)}</div>
+    ${h.contact ? `<div style="font-size:0.7188rem;color:${GREY};margin-top:2px">${esc(h.contact)}</div>` : ""}
     <div style="height:1px;background:#c9ced8;margin:12px 0"></div>
     <div style="font-size:0.7812rem;line-height:1.55">${esc(d.profile)}</div>
     ${secHead("Projects")}
@@ -922,7 +929,7 @@ function paneHead(title, blurb) {
 }
 
 // Which "needs" flag lights the dot on each tab.
-const TAB_NEEDS = { key: ["key"], gmail: ["gmail"], profile: ["profile", "fact_bank"], prefs: [], rubric: [], sources: ["sources"], archive: [] };
+const TAB_NEEDS = { key: ["key"], gmail: ["gmail"], profile: ["profile", "fact_bank", "resume_header"], prefs: [], rubric: [], sources: ["sources"], archive: [] };
 
 function viewSetup() {
   if (!APP.setup) return `<div style="padding:40px 20px;color:var(--label-2)">Loading settings…</div>`;
@@ -1155,7 +1162,7 @@ function paneProfile() {
     : `<span class="tag tag-success">Yours</span>`;
   return paneHead("Profile and Fact Bank",
     `Two files, two jobs. The <strong>profile</strong> is what fit scoring judges you against. The <strong>fact bank</strong> is the only source the resume writer may draw on, and the grounding check rejects any claim that is not in it, so keep it truthful and specific.`)
-    + `<div class="card" style="padding:20px 24px">
+    + paneHeader() + `<div class="card" style="padding:20px 24px;margin-top:16px">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px"><h2 class="t-title-3" style="margin:0">Profile</h2>${flag(p)}
        <button class="btn btn-secondary btn-sm" style="margin-left:auto" onclick="loadDoc('profile')">Reload</button></div>
     <textarea id="s_profile" class="input" aria-label="Profile" style="min-height:200px;font-size:0.8125rem;line-height:1.55" placeholder="Loading…"></textarea>
@@ -1174,6 +1181,40 @@ function paneProfile() {
       <button class="btn btn-primary" onclick="saveDoc('factbank')">Save Fact Bank</button>
       <span class="t-footnote">Review every line before saving. The grounding check treats this as ground truth.</span>
     </div></div>`;
+}
+
+// The name and contact line at the top of every resume. Unsaved edits live in
+// APP.headerDraft so a re-render (saving a doc, an upload) doesn't wipe them.
+function paneHeader() {
+  const h = APP.headerDraft || APP.setup.resume_header || { name: "", contact: "" };
+  const saved = APP.setup.resume_header && APP.setup.resume_header.name;
+  return `<div class="card" style="padding:20px 24px">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px"><h2 class="t-title-3" style="margin:0">Resume Header</h2>${saved ? `<span class="tag tag-success">Saved</span>` : `<span class="tag tag-warning">Missing</span>`}</div>
+    <div class="t-footnote" style="margin-bottom:12px">Printed at the top of every tailored resume exactly as you type it. Uploading a resume below fills these in for you to check.</div>
+    <div class="form-grid">
+      <div class="field"><label for="s_hname">Name</label>
+        <input id="s_hname" class="input" value="${esc(h.name)}" placeholder="Jane Doe" oninput="headerEdit()"></div>
+      <div class="field"><label for="s_hcontact">Contact line</label>
+        <input id="s_hcontact" class="input" value="${esc(h.contact)}" placeholder="jane@example.com · 0400 000 000 · Sydney, NSW" oninput="headerEdit()"></div>
+    </div>
+    <div style="margin-top:10px"><button class="btn btn-primary" onclick="saveHeader()">Save Header</button></div>
+  </div>`;
+}
+
+function headerEdit() {
+  APP.headerDraft = { name: $("s_hname").value, contact: $("s_hcontact").value };
+}
+
+async function saveHeader() {
+  headerEdit();
+  if (!APP.headerDraft.name.trim()) return toast("Your name is needed.", { error: true });
+  await api("/api/settings/resume-header", jsonReq("PUT", APP.headerDraft));
+  APP.headerDraft = null;
+  const keep = Object.fromEntries(Object.entries(DOC_FIELD).map(([k, id]) => [k, $(id) ? $(id).value : null]));
+  await loadSetup(false);
+  render();
+  Object.entries(keep).forEach(([k, v]) => { if (v !== null && $(DOC_FIELD[k])) $(DOC_FIELD[k]).value = v; });
+  toast("Resume header saved.");
 }
 
 async function loadDoc(which) {
@@ -1226,6 +1267,11 @@ function pickFactBank() {
       const res = await fetch("/api/settings/factbank/extract", { method: "POST", body: fd });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.detail || "extraction failed");
+      // Offer the resume's name and contact line for the header, unless one is saved.
+      const found = body.resume_header || {};
+      if (found.name && !(APP.setup.resume_header && APP.setup.resume_header.name) && !APP.headerDraft) {
+        APP.headerDraft = { name: found.name, contact: found.contact || "" };
+      }
       APP.setupBusy = ""; render();
       if (keepProfile !== null && $("s_profile")) $("s_profile").value = keepProfile;
       const el = $("s_factbank");
@@ -1592,7 +1638,7 @@ const WIZ = [
 // Which /api/settings "needs" flags block each step. The same flags the server
 // re-checks in POST /api/setup/complete, so Next and Finish can never disagree
 // with the gate.
-const WIZ_BLOCKS = { key: ["key"], gmail: ["gmail"], profile: ["profile", "fact_bank"] };
+const WIZ_BLOCKS = { key: ["key"], gmail: ["gmail"], profile: ["profile", "fact_bank", "resume_header"] };
 
 function wizBlocked(k) {
   const needs = (APP.setup && APP.setup.needs) || {};

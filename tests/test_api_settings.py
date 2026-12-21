@@ -131,7 +131,30 @@ def test_settings_never_returns_the_key_itself(client, monkeypatch):
 def test_needs_flags_drive_the_first_run_banner(client):
     needs = client.get("/api/settings").json()["needs"]
     assert needs == {"key": True, "profile": True, "fact_bank": True,
-                     "gmail": True, "sources": True}
+                     "resume_header": True, "gmail": True, "sources": True}
+
+
+def test_resume_header_round_trips_and_clears_its_need(client):
+    r = client.put("/api/settings/resume-header",
+                   json={"name": "  Jane Doe ", "contact": "jane@example.com"})
+    assert r.json() == {"name": "Jane Doe", "contact": "jane@example.com"}
+    body = client.get("/api/settings").json()
+    assert body["resume_header"] == {"name": "Jane Doe", "contact": "jane@example.com"}
+    assert body["needs"]["resume_header"] is False
+
+
+def test_tailor_without_a_resume_header_is_a_clear_400(client, monkeypatch):
+    """Refused before any paid call, with a message that says where to fix it."""
+    from stages import tailor as tailor_stage
+
+    def no_llm(*a, **k):
+        raise AssertionError("no LLM call may happen without a resume header")
+
+    monkeypatch.setattr(tailor_stage, "call_structured", no_llm)
+    job = client.post("/api/jobs", json={"company": "ACME", "title": "Analyst"}).json()
+    r = client.post(f"/api/jobs/{job['id']}/tailor")
+    assert r.status_code == 400
+    assert "Settings" in r.json()["detail"]
 
 
 # --- preferences and rubric --------------------------------------------------
@@ -208,6 +231,7 @@ def test_factbank_extract_returns_markdown_without_saving(client, monkeypatch):
     a verified resume claim. A human presses Save."""
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
     monkeypatch.setattr(factbank, "call_structured", lambda *a, **k: FactBankDoc(
+        name="Jane Doe", contact="jane@example.com",
         sections=[FactSection(heading="Skills", items=[FactItem(text="Python")])]))
 
     r = client.post("/api/settings/factbank/extract",
@@ -215,6 +239,9 @@ def test_factbank_extract_returns_markdown_without_saving(client, monkeypatch):
     assert r.status_code == 200
     assert r.json()["saved"] is False
     assert "- Python" in r.json()["content"]
+    # The name and contact are offered for the resume header, not saved.
+    assert r.json()["resume_header"] == {"name": "Jane Doe", "contact": "jane@example.com"}
+    assert settings.load().resume_header.name == ""
     # Nothing written to disk.
     assert client.get("/api/settings/factbank").json()["content"] == ""
 
@@ -349,12 +376,12 @@ def test_one_bad_job_does_not_abandon_the_batch(client, monkeypatch):
 
 
 # --- setup gate (first run) --------------------------------------------------
-# The wizard blocks the board until four things exist: a key, a real profile, a
-# real fact bank, and Gmail access. It is a FIRST-RUN gate: once passed, losing
+# The wizard blocks the board until five things exist: a key, a real profile, a
+# real fact bank, a name for the resume header, and Gmail access. It is a FIRST-RUN gate: once passed, losing
 # one of them later (Gmail tokens expire weekly in Testing mode) must not lock
 # you out of your own board again.
 
-REQUIRED = {"key", "profile", "fact_bank", "gmail"}
+REQUIRED = {"key", "profile", "fact_bank", "resume_header", "gmail"}
 
 
 @pytest.fixture
@@ -373,6 +400,7 @@ def _fill_required(client, gmail):
     the same endpoints the wizard uses."""
     settings.set_provider("https://api.deepseek.com", "sk-test-0123456789")
     client.put("/api/settings/profile", json={"content": "# Me\nML engineer."})
+    client.put("/api/settings/resume-header", json={"name": "Jane Doe", "contact": ""})
     client.put("/api/settings/factbank", json={"content": "- Built a forecasting model."})
     gmail["ready"] = True
 
@@ -388,7 +416,7 @@ def test_complete_is_refused_and_names_what_is_missing(client, gmail):
     settings.set_provider("https://api.deepseek.com", "sk-test-0123456789")
     r = client.post("/api/setup/complete")
     assert r.status_code == 409
-    assert set(r.json()["detail"]["missing"]) == {"profile", "fact_bank", "gmail"}
+    assert set(r.json()["detail"]["missing"]) == {"profile", "fact_bank", "resume_header", "gmail"}
     assert settings.load().setup_completed is False, "a refused complete must not persist"
 
 

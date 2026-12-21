@@ -39,10 +39,10 @@ seed.ensure_files()
 
 import llm
 import pipeline
-from schemas import (ArchiveSettings, BulkJobAction, EmailSource,
-                     Job, JobPreferences, ScoringRubric, StatusUpdate)
+from schemas import (ArchiveSettings, BulkJobAction, EmailSource, Job,
+                     JobPreferences, ResumeHeader, ScoringRubric, StatusUpdate)
 from stages import factbank, fitscore, ingest
-from stages.tailor import tailor_job
+from stages.tailor import NoResumeHeader, tailor_job
 
 db.init()          # schema + grounding migration
 
@@ -289,7 +289,10 @@ def tailor(job_id: int) -> dict:
     Slow: it makes two quality-tier LLM calls, so the UI should show progress."""
     if db.get_job_row(job_id) is None:
         raise HTTPException(404, "job not found")
-    result = tailor_job(job_id)
+    try:
+        result = tailor_job(job_id)
+    except NoResumeHeader as e:
+        raise HTTPException(400, str(e))
     return {
         "resume_id": result.resume_id,
         "version": result.version,
@@ -309,6 +312,7 @@ def resume_detail(resume_id: int) -> dict:
         raise HTTPException(404, "resume not found")
     row["grounding"] = json.loads(row["grounding_json"]) if row.get("grounding_json") else None
     row.pop("grounding_json", None)
+    row["header"] = settings.load().resume_header.model_dump()
     # The structured draft (for the resume preview) lives beside the row in v<n>.json.
     try:
         row["draft"] = json.loads(Path(row["file_path"]).read_text(encoding="utf-8"))
@@ -381,6 +385,7 @@ def get_settings() -> dict:
         "email_sources": [e.model_dump() for e in s.email_sources],
         "sources_configured": s.sources_configured,
         "auto_archive_rejected_days": s.auto_archive_rejected_days,
+        "resume_header": s.resume_header.model_dump(),
         # What ingest would query right now — the built-in fallback list when
         # nothing is configured, so the pane can show what it is defaulting to.
         "effective_sources": settings.sender_values(),
@@ -540,6 +545,15 @@ def set_archive_settings(payload: ArchiveSettings) -> dict:
     return {"auto_archive_rejected_days": s.auto_archive_rejected_days}
 
 
+@app.put("/api/settings/resume-header")
+def set_resume_header(payload: ResumeHeader) -> dict:
+    """The name and contact line printed at the top of every resume."""
+    s = settings.load()
+    s.resume_header = payload
+    settings.save(s)
+    return s.resume_header.model_dump()
+
+
 @app.put("/api/settings/preferences")
 def set_preferences(payload: JobPreferences) -> dict:
     """What an ideal role looks like. FastAPI validates against the pydantic
@@ -613,10 +627,13 @@ async def extract_factbank(file: UploadFile = File(...)) -> dict:
     if not llm.has_key():
         raise HTTPException(409, llm.NO_KEY_MESSAGE)
     try:
-        markdown = factbank.extract_from_upload(data, ext)
+        doc = factbank.extract_from_upload(data, ext)
     except ValueError as e:
         raise HTTPException(400, str(e))          # unreadable/scanned file
-    return {"content": markdown, "saved": False}
+    # The name and contact line are offered for the resume header too; the pane
+    # only fills the header boxes, and nothing is saved until you press Save.
+    return {"content": factbank.render_markdown(doc), "saved": False,
+            "resume_header": {"name": doc.name, "contact": doc.contact}}
 
 
 # --- Email sources ------------------------------------------------------------

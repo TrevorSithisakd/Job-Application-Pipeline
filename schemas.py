@@ -68,7 +68,7 @@ class ResumeProject(BaseModel):
 
 
 class ExpItem(BaseModel):
-    """One experience row (tutoring, retail). Distinct from ResumeProject:
+    """One experience row (a job, a volunteer role). Distinct from ResumeProject:
     experience has no stack/url/angle and fewer bullets."""
     role: str
     org: str
@@ -290,6 +290,18 @@ class ArchiveSettings(BaseModel):
     auto_archive_rejected_days: int = Field(ge=0, le=3650)
 
 
+class ResumeHeader(BaseModel):
+    """The name and contact line printed at the top of every resume. Typed in
+    by you, never written by the model, so a phone number can't be paraphrased."""
+    name: str = ""
+    contact: str = ""                                     # e.g. "email · phone · city"
+
+    @field_validator("name", "contact")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        return v.strip()
+
+
 class AppSettings(BaseModel):
     """The whole settings document, persisted as data/settings.json. The API key
     and the URL it is sent to are deliberately NOT here: they live together in
@@ -306,6 +318,7 @@ class AppSettings(BaseModel):
     # token), because that deserves a banner, not a locked-out board.
     setup_completed: bool = False
     auto_archive_rejected_days: int = Field(default=20, ge=0, le=3650)
+    resume_header: ResumeHeader = Field(default_factory=ResumeHeader)
 
     def enabled_sources(self) -> list[str]:
         return [s.value for s in self.email_sources if s.enabled]

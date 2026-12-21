@@ -120,7 +120,7 @@ def check_static_and_empty_state(report: Report, live: bool) -> None:
     else:
         missing = set(setup.get("missing", [])) if isinstance(setup, dict) else set()
         report.check("fresh install lists every requirement as missing",
-                     missing == {"key", "profile", "fact_bank", "gmail"}, setup)
+                     missing == {"key", "profile", "fact_bank", "resume_header", "gmail"}, setup)
         report.check("fresh install is not marked complete", setup.get("completed") is False, setup)
         status, jobs = http_json("GET", "/api/jobs")
         report.check("fresh install has no jobs", status == 200 and jobs == [], jobs)
@@ -160,6 +160,11 @@ def check_live_tailor(report: Report, scratch: Path) -> None:
     report.require("live: add and fit-score a role", status == 200 and isinstance(job, dict), (status, job))
     report.check("live: role received a fit score", job.get("fit_score") is not None, job.get("fit_score"))
     job_id = job["id"]
+    # The temp copy of your settings may predate the resume header; tailoring
+    # refuses without a name, so give this throwaway data dir one.
+    _, current = http_json("GET", "/api/settings")
+    if not (isinstance(current, dict) and current.get("resume_header", {}).get("name")):
+        http_json("PUT", "/api/settings/resume-header", {"name": "Smoke Test", "contact": ""})
     try:
         started = time.time()
         status, result = http_json("POST", f"/api/jobs/{job_id}/tailor", timeout=600)

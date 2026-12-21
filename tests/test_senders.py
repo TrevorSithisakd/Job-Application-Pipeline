@@ -305,7 +305,7 @@ def test_extract_fact_bank_uses_the_quality_tier_at_zero_temperature(monkeypatch
             heading="Skills", items=[FactItem(text="Python")])])
 
     monkeypatch.setattr(factbank, "call_structured", fake_structured)
-    md = factbank.extract_fact_bank("Jane Doe\nSkills: Python")
+    md = factbank.render_markdown(factbank.extract_fact_bank("Jane Doe\nSkills: Python"))
 
     assert seen["tier"] == "quality"
     assert seen["temperature"] == 0.0

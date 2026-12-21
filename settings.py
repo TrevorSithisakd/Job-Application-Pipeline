@@ -302,7 +302,7 @@ def set_fact_bank(content: str) -> int:
 # --- first-run setup gate ----------------------------------------------------
 
 def required_items() -> dict[str, bool]:
-    """Which of the four things the wizard insists on are in place RIGHT NOW.
+    """Which things the wizard insists on are in place RIGHT NOW.
 
     A document counts only if it has real content AND differs from its shipped
     template: seed.ensure_files() copies the example in on first boot, so "the
@@ -320,6 +320,7 @@ def required_items() -> dict[str, bool]:
         "key": api_key_status()["configured"],
         "profile": filled_in(get_profile()),
         "fact_bank": filled_in(get_fact_bank()),
+        "resume_header": bool(load().resume_header.name),
         "gmail": ingest.credentials_ready(),
     }
 

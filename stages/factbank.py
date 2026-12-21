@@ -133,8 +133,8 @@ def render_markdown(doc: FactBankDoc) -> str:
 MAX_CHARS = 60_000
 
 
-def extract_fact_bank(text: str) -> str:
-    """Resume text -> fact bank markdown, ready for human review.
+def extract_fact_bank(text: str) -> FactBankDoc:
+    """Resume text -> structured fact bank, for render_markdown and human review.
 
     Quality tier at temperature 0: this is the strictest extraction in the app,
     and the cheap tier is markedly worse at resisting the urge to smooth vague
@@ -148,7 +148,7 @@ def extract_fact_bank(text: str) -> str:
     doc: FactBankDoc = call_structured(
         SYSTEM, f"RESUME:\n{text}", schema=FactBankDoc,
         tier="quality", temperature=0.0)
-    return render_markdown(doc)
+    return doc
 
 
 def _collapse_blank_lines(text: str) -> str:
@@ -157,6 +157,6 @@ def _collapse_blank_lines(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text.replace("\r\n", "\n"))
 
 
-def extract_from_upload(data: bytes, ext: str) -> str:
-    """The endpoint's entry point: bytes -> reviewed-pending markdown."""
+def extract_from_upload(data: bytes, ext: str) -> FactBankDoc:
+    """The endpoint's entry point: bytes -> structured fact bank."""
     return extract_fact_bank(extract_text(data, ext))

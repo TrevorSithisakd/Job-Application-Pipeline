@@ -2,7 +2,7 @@
 
 These drive the WHOLE flow — get_job -> draft -> grounding check -> persist —
 with the LLM boundary monkeypatched, so they run offline, deterministically, and
-for free. The real API is exercised separately via `python -m stages.tailor`.
+for free.
 
 What's faked: `stages.tailor.call_structured` (the only outbound call). What's
 real: claim collection, index->claim resolution, conservative flagging, DB
@@ -15,8 +15,9 @@ from pathlib import Path
 import pytest
 
 import db
-from schemas import (Job, ResumeDraft, ResumeProject, SkillLine, ExpItem,
-                     GroundingReport, ClaimVerdict)
+import settings
+from schemas import (AppSettings, Job, ResumeDraft, ResumeHeader, ResumeProject,
+                     SkillLine, ExpItem, GroundingReport, ClaimVerdict)
 from stages import tailor
 
 
@@ -88,6 +89,15 @@ def temp_fact_bank(tmp_path, monkeypatch):
                   encoding="utf-8")
     monkeypatch.setattr("stages.tailor.FACT_BANK_FILE", fb)
     return fb
+
+
+@pytest.fixture(autouse=True)
+def resume_header(tmp_path, monkeypatch):
+    """Temp settings with a name for the top of the resume. Without one the
+    tailor refuses to run (see test_refuses_without_a_name_before_any_llm_call)."""
+    monkeypatch.setattr(settings, "SETTINGS_FILE", tmp_path / "settings.json")
+    settings.save(AppSettings(resume_header=ResumeHeader(
+        name="Jane Doe", contact="jane@example.com · Sydney")))
 
 
 @pytest.fixture
@@ -184,6 +194,21 @@ def test_versioning_increments_and_never_clobbers(temp_db, fake_llm):
     assert r1.json_path != r2.json_path
     assert Path(r1.json_path).exists() and Path(r2.json_path).exists()
     assert len(_resume_rows_for_job(temp_db)) == 2
+
+
+def test_docx_header_comes_from_settings(temp_db, fake_llm):
+    from docx import Document
+    result = tailor.tailor_job(temp_db)
+    lines = [p.text for p in Document(result.docx_path).paragraphs[:3]]
+    assert lines == ["JANE DOE", "Data Science", "jane@example.com · Sydney"]
+
+
+def test_refuses_without_a_name_before_any_llm_call(temp_db, fake_llm):
+    _cfg, calls = fake_llm
+    settings.save(AppSettings())                    # no resume header
+    with pytest.raises(tailor.NoResumeHeader):
+        tailor.tailor_job(temp_db)
+    assert calls == []                              # nothing was spent
 
 
 def test_persisted_json_roundtrips_to_the_same_draft(temp_db, fake_llm):

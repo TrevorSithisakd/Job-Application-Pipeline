@@ -34,8 +34,9 @@ no terminal.
      mail, never to send or delete it. You will need to reconnect about once a
      week; a banner tells you when.
    - **Profile and fact bank:** upload your current resume to build the fact
-     bank, check every line, and save. Replace the example profile with a few
-     lines about you and what you want.
+     bank, check every line, and save. Check the name and contact line it fills
+     in for the top of your resumes and press **Save Header**. Replace the
+     example profile with a few lines about you and what you want.
    - The last three steps (ideal job, fit criteria, email sources) are optional.
 5. **Use the board.** Press **Run Pipeline** to pull the last few days of job
    alerts. Open a role to paste the full job description and press **Tailor
@@ -187,13 +188,14 @@ python run_app.py
 ```
 
 On a fresh install the app opens a **setup wizard** rather than the board: it
-walks through the four things it cannot work without — an API key, Gmail, a
-profile and a fact bank — and only then unlocks the board. Everything is done in
+walks through what it cannot work without — an API key, Gmail, a profile, a fact
+bank, and the name for the top of your resumes — and only then unlocks the board. Everything is done in
 the browser, under **Settings** in the top nav afterwards; nothing needs a file
 editor or a restart.
 
 > Already had it configured before the wizard existed? You will never see it —
-> an install with all four already in place is marked complete on first boot.
+> an install with everything already in place is marked complete on first boot.
+> An install set up before the resume header existed gets a banner asking for it.
 
 ### 1. AI provider
 Under **AI provider**, pick a provider (DeepSeek is the default), paste its API
@@ -204,6 +206,9 @@ still takes priority.
 
 ### 2. Your profile and fact bank (required)
 Under **Profile & fact bank**:
+- **Resume header** — your name and contact line, printed at the top of every
+  tailored resume exactly as you type them. Uploading a resume fills them in for
+  you to check; tailoring refuses to start until a name is saved.
 - **Profile** — a short summary of you. This is what fit scoring judges roles against.
 - **Fact bank** — the *only* source the resume writer may draw on. **Upload a
   `.docx`/`.pdf` resume** and it's turned into a fact bank for you; it's shown in

@@ -9,7 +9,7 @@ Two jobs:
 from __future__ import annotations
 import math
 
-from schemas import ResumeDraft
+from schemas import ResumeDraft, ResumeHeader
 from stages import render as R
 from stages.render import Style
 
@@ -38,18 +38,21 @@ def _ph(text, font_pt, before, after, avail_w, line=1.0) -> float:
     return _lines(text, font_pt, avail_w) * font_pt * LINE_BOX * line + before + after
 
 
-def estimate_fill(draft: ResumeDraft, style: Style | None = None) -> dict:
+def estimate_fill(draft: ResumeDraft, style: Style | None = None,
+                  header: ResumeHeader | None = None) -> dict:
     """Predict {'pages', 'fill_pct'} from the draft + style, no rendering.
     fill_pct = 100 * content_height / usable_page_height (can exceed 100 = overflow)."""
     st = style or Style()
+    header = header or ResumeHeader()
     H, W = _usable()
     fs, sp = st.fs, st.sp
     bw = W - R.BULLET_INDENT_IN * PT_PER_IN - 12   # bullet indent + marker glyph
 
-    total = _ph(R.NAME, fs(R.NAME_PT), 0, sp(R.NAME_AFTER), W)
+    total = _ph(header.name, fs(R.NAME_PT), 0, sp(R.NAME_AFTER), W)
     if draft.tagline:
         total += _ph(draft.tagline, fs(R.TAGLINE_PT), 0, sp(R.TAGLINE_AFTER), W)
-    total += _ph(R.CONTACT, fs(R.CONTACT_PT), 0, sp(R.CONTACT_AFTER), W)
+    if header.contact:
+        total += _ph(header.contact, fs(R.CONTACT_PT), 0, sp(R.CONTACT_AFTER), W)
 
     def heading():
         return _ph("X", fs(R.HEADING_PT), sp(R.HEADING_BEFORE), sp(R.HEADING_AFTER), W)
@@ -92,40 +95,41 @@ _LADDER = [
 ]
 
 
-def fit_to_one_page(draft: ResumeDraft) -> tuple[ResumeDraft, Style, dict, list[str]]:
+def fit_to_one_page(draft: ResumeDraft, header: ResumeHeader | None = None
+                    ) -> tuple[ResumeDraft, Style, dict, list[str]]:
     """Return (draft_to_render, style, estimate, notes) that fits one page.
     Uses the estimator each step. Scales spacing/font first; trims content only
     if scaling alone can't fit."""
     for st in _LADDER:
-        est = estimate_fill(draft, st)
+        est = estimate_fill(draft, st, header)
         if est["pages"] <= 1:
             return draft, st, est, []
 
     st = _LADDER[-1]
     d = draft.model_copy(deep=True)
     notes: list[str] = []
-    fits = lambda: estimate_fill(d, st)["pages"] <= 1
+    fits = lambda: estimate_fill(d, st, header)["pages"] <= 1
 
     if d.additional:
         d.additional = None
         notes.append("dropped the additional line")
         if fits():
-            return d, st, estimate_fill(d, st), notes
+            return d, st, estimate_fill(d, st, header), notes
     if any(len(p.bullets) > 2 for p in d.projects):
         for p in d.projects:
             p.bullets = p.bullets[:2]
         notes.append("capped project bullets to 2")
         if fits():
-            return d, st, estimate_fill(d, st), notes
+            return d, st, estimate_fill(d, st, header), notes
     while len(d.projects) > 3 and not fits():
         dropped = d.projects.pop()
         notes.append(f"dropped project: {dropped.title}")
     if fits():
-        return d, st, estimate_fill(d, st), notes
+        return d, st, estimate_fill(d, st, header), notes
     for p in d.projects:
         p.bullets = p.bullets[:1]
     for e in d.experience:
         e.bullets = e.bullets[:1]
     notes.append("capped all bullets to 1")
-    return d, st, estimate_fill(d, st), notes
+    return d, st, estimate_fill(d, st, header), notes
 
