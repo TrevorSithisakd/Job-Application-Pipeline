@@ -31,6 +31,15 @@ CREATE TABLE IF NOT EXISTS resumes (
     source TEXT DEFAULT 'tailored',-- 'tailored' (pipeline) or 'uploaded' (external file)
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
+-- Which alert emails ingest has already handled, so a re-run over the same
+-- window skips them instead of paying for extraction again. Keyed on the Gmail
+-- message id. Includes emails that held 0 jobs (status mail, newsletters):
+-- those cost an extract call too, and are exactly the ones `jobs` can't record.
+CREATE TABLE IF NOT EXISTS processed_emails (
+    email_id TEXT PRIMARY KEY,
+    jobs_found INTEGER,
+    processed_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 
@@ -140,6 +149,29 @@ def upsert_job(email_id: str, job: Job) -> int:
         # lastrowid is unreliable on the UPDATE path, so look the id up by key.
         row = c.execute("SELECT id FROM jobs WHERE dedup_key = ?", (dedup_key,)).fetchone()
         return row[0]
+
+
+def is_email_processed(email_id: str) -> bool:
+    """True if ingest already handled this Gmail message on an earlier run."""
+    with sqlite3.connect(DB_PATH) as c:
+        row = c.execute("SELECT 1 FROM processed_emails WHERE email_id = ?",
+                        (email_id,)).fetchone()
+    return row is not None
+
+
+def mark_email_processed(email_id: str, jobs_found: int) -> None:
+    """Record that this email is done. Upsert, so marking twice is harmless —
+    a previously-failed email that succeeds on a later run just gets refreshed."""
+    with sqlite3.connect(DB_PATH) as c:
+        c.execute(
+            """
+            INSERT INTO processed_emails (email_id, jobs_found) VALUES (?, ?)
+            ON CONFLICT(email_id) DO UPDATE SET
+                jobs_found = excluded.jobs_found,
+                processed_at = CURRENT_TIMESTAMP
+            """,
+            (email_id, jobs_found),
+        )
 
 
 def set_fit(job_id: int, fit: FitScore) -> None:
