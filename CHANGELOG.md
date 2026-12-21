@@ -3,6 +3,14 @@
 Each version's section becomes the notes of its GitHub release. Add a section
 here before tagging a new version (see [Publish a release](docs/DEVELOPMENT.md#publish-a-release)).
 
+## 0.1.1-alpha
+
+- **Renamed to Hired.** The app is now `Hired.exe`, downloaded as
+  `Hired-win64.zip`, with a new icon.
+- **Your data carries over.** It stays in `%APPDATA%\JobPipeline`, so unzip the
+  new version, delete the old `JobPipeline` app folder, and your roles, resumes
+  and settings are all still there.
+
 ## 0.1.0-alpha
 
 The first alpha: everything below works, but it has had little use outside the

@@ -171,8 +171,8 @@ merged commit with the same version:
 ```bash
 git checkout main
 git pull
-git tag v0.1.0-alpha
-git push origin v0.1.0-alpha
+git tag v0.1.1-alpha
+git push origin v0.1.1-alpha
 ```
 
 The **Release** workflow runs the tests on Windows, builds the app, and
