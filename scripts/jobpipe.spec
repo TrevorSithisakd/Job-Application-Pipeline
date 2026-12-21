@@ -69,7 +69,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="JobPipeline",
+    name="Hired",
     debug=False,
     strip=False,
     upx=False,
@@ -83,5 +83,5 @@ coll = COLLECT(
     a.datas,
     strip=False,
     upx=False,
-    name="JobPipeline",
+    name="Hired",
 )

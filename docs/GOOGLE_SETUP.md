@@ -32,7 +32,7 @@ and restart the app: a client there wins over the bundled one.
 ## What users see
 
 - **In production, unverified:** Google shows *"Google hasn't verified this
-  app"*. Users click **Advanced**, then **Go to Job Pipeline**. The app only
+  app"*. Users click **Advanced**, then **Go to Hired**. The app only
   asks to read mail, never to send or delete it.
 - **Testing:** test users see that the app *"hasn't been verified"* and click
   **Continue**. Anyone not on the test-user list gets *"Access blocked: app has

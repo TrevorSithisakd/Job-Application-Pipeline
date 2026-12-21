@@ -1,7 +1,7 @@
 """Build the Windows app: `python scripts/build_exe.py`.
 
-Produces `dist/JobPipeline/JobPipeline.exe` and zips that folder into
-`JobPipeline-win64.zip`, which is the single file you send to a friend.
+Produces `dist/Hired/Hired.exe` and zips that folder into
+`Hired-win64.zip`, which is the single file you send to a friend.
 
 Python rather than a .bat file on purpose: the .bat this repo used to ship was
 one more thing to explain, and this runs the same way on any machine with the
@@ -16,8 +16,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent          # the checkout
-DIST = ROOT / "dist" / "JobPipeline"
-ZIP_BASE = ROOT / "JobPipeline-win64"
+DIST = ROOT / "dist" / "Hired"
+ZIP_BASE = ROOT / "Hired-win64"
 
 
 def main() -> int:
@@ -47,7 +47,7 @@ def main() -> int:
         print("PyInstaller failed — see the output above.")
         return result.returncode
 
-    exe = DIST / "JobPipeline.exe"
+    exe = DIST / "Hired.exe"
     if not exe.exists():
         print(f"Build finished but {exe} is missing.")
         return 1

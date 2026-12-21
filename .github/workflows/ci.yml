@@ -45,6 +45,6 @@ jobs:
       # A test build you can download from the run's Summary page.
       - uses: actions/upload-artifact@v4
         with:
-          name: JobPipeline-win64-test-build
-          path: JobPipeline-win64.zip
+          name: Hired-win64-test-build
+          path: Hired-win64.zip
           retention-days: 7

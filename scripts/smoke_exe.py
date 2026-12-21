@@ -17,7 +17,7 @@ from pathlib import Path
 #     python scripts/smoke_exe.py --live    # also tailors one real resume
 ROOT = Path(__file__).resolve().parent.parent          # the checkout
 sys.path.insert(0, str(ROOT))                          # for `from jobpipe import lifecycle`
-BUILT_APP = ROOT / "dist" / "JobPipeline"
+BUILT_APP = ROOT / "dist" / "Hired"
 BASE = "http://127.0.0.1:8000"
 LIVE_SEED_FILES = [".env", "token.json", "data/settings.json", "data/profile.md", "data/fact_bank.md"]
 LIVE_JD = (
@@ -226,18 +226,18 @@ def remove_tree(path: Path, attempts: int = 20) -> bool:
 
 def run(live: bool, keep: bool, app_dir: Path) -> int:
     report = Report()
-    exe_source = app_dir / "JobPipeline.exe"
+    exe_source = app_dir / "Hired.exe"
     if not exe_source.exists():
         print(f"No build at {exe_source}. Run: python scripts/build_exe.py")
         return 2
     if port_in_use():
-        print("Something is already answering on port 8000. Quit Job Pipeline first.")
+        print("Something is already answering on port 8000. Quit Hired first.")
         return 2
 
     scratch = Path(tempfile.mkdtemp(prefix="jobpipe-smoke-"))
     process = None
     try:
-        app_copy = scratch / "Job Pipeline Copy"
+        app_copy = scratch / "Hired Copy"
         shutil.copytree(app_dir, app_copy)
         appdata = scratch / "Roaming"
         appdata.mkdir()
@@ -247,9 +247,9 @@ def run(live: bool, keep: bool, app_dir: Path) -> int:
         if live:
             seed_live_data(data_dir, report)
 
-        print(f"Launching {app_copy / 'JobPipeline.exe'}", flush=True)
+        print(f"Launching {app_copy / 'Hired.exe'}", flush=True)
         launched_at = time.time()
-        process = subprocess.Popen([str(app_copy / "JobPipeline.exe")], cwd=str(app_copy),
+        process = subprocess.Popen([str(app_copy / "Hired.exe")], cwd=str(app_copy),
                                    env=clean_environment(appdata, browser_stub))
         wait_for_health(process, report)
         check_static_and_empty_state(report, live)
@@ -286,7 +286,7 @@ def main() -> int:
                         help="seed the temp data dir from this checkout's key, Gmail token, profile and "
                              "fact bank, then fit-score, tailor and download a real resume (costs a few cents)")
     parser.add_argument("--keep", action="store_true", help="keep the temp folder for inspection")
-    parser.add_argument("--app-dir", type=Path, default=BUILT_APP, help="folder holding JobPipeline.exe")
+    parser.add_argument("--app-dir", type=Path, default=BUILT_APP, help="folder holding Hired.exe")
     args = parser.parse_args()
     return run(args.live, args.keep, args.app_dir)
 
