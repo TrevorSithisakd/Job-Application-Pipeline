@@ -11,28 +11,139 @@ never leave it — none of that is in this repository (see [Privacy](#privacy)).
 
 ---
 
-## What it does
+## Quick start (the Windows app)
 
-- **Ingest** job-alert emails from Gmail (LinkedIn / SEEK / Indeed / Greenhouse).
-- **Extract** *every* posting from an email — alert digests list many jobs — into
-  validated records.
-- **Fit-score** each role against your profile and your stated preferences
-  (0–100 + rationale + missing keywords + a track). The weights, score bands, and
-  track names are yours to set in Setup.
-- **Tailor** a resume for a role using only facts from your fact bank (RAG-style),
-  then **grounding-check** every claim against that fact bank — an unsupported
-  claim (e.g. "fine-tuned" when you only "used" a model) is flagged and blocks
-  approval.
-- **Fit & render** the draft to a **one-page** `.docx` in a fixed house style
-  (Calibri, navy headings), auto-tightened to fill exactly one page.
-- **Track** it all in a local web app: a status board (drag between
-  interested → applied → interviewing → offer → rejected), a table, a job detail
-  view, manual role entry, uploading an existing resume, quick job delete, and a
-  "run ingest" button.
-- **Configure** all of it from a **Setup** page in the browser — API key, your
-  profile and fact bank (buildable from a resume you already have), what an ideal
-  role looks like, how fit is scored, and which senders to scrape. No file
-  editing, no restart.
+If someone sent you `JobPipeline-win64.zip`, this is all you need. No Python,
+no terminal.
+
+1. **Before you start**, send the person who gave you the app the Gmail address
+   you will use. Google only lets addresses they have added sign in.
+2. **Unzip** the file anywhere (Desktop is fine) and open the `JobPipeline`
+   folder.
+3. **Double-click `JobPipeline.exe`.** Windows may say *"Windows protected your
+   PC"* because the app isn't signed. Click **More info**, then **Run anyway**.
+   Your browser opens on the setup screen.
+4. **Follow the setup steps.** Four are required:
+   - **AI provider:** the app uses an AI service to read and score jobs. The
+     default is DeepSeek: create an account at
+     [platform.deepseek.com](https://platform.deepseek.com), add a few dollars of
+     credit, make a key under *API keys*, and paste it in. Then press
+     **Save Models and Test**.
+   - **Gmail:** press **Connect Gmail…** and sign in. Google warns that the app
+     *"hasn't been verified"*. Click **Continue**: the app only asks to read
+     mail, never to send or delete it. You will need to reconnect about once a
+     week; a banner tells you when.
+   - **Profile and fact bank:** upload your current resume to build the fact
+     bank, check every line, and save. Replace the example profile with a few
+     lines about you and what you want.
+   - The last three steps (ideal job, fit criteria, email sources) are optional.
+5. **Use the board.** Press **Run Pipeline** to pull the last few days of job
+   alerts. Open a role to paste the full job description and press **Tailor
+   Resume**. Ctrl-click or Shift-click roles to select several, then archive,
+   delete or move them together. Archived roles stay under **Archived** until
+   you restore or delete them.
+
+**Closing it:** close the browser tab, or press **Quit…**. The app stops by
+itself when no tab is open. Double-click the exe again to come back.
+
+**Your data** (your roles, resumes, key and Gmail sign-in) is stored in
+`%APPDATA%\JobPipeline` on your computer only. Deleting the app folder doesn't
+remove it, and a newer version of the app picks it up again.
+
+**If something goes wrong,** send the file `%APPDATA%\JobPipeline\logs\app.log`
+to whoever gave you the app.
+
+---
+
+## Features (v1)
+
+**Finding roles**
+- **Ingest** job-alert emails from Gmail (LinkedIn, SEEK, Indeed, Greenhouse, or any
+  sender you add) for a 1–7 day window, with a read-only Gmail permission.
+- **Sender discovery:** scan your inbox to find which senders are job alerts and
+  choose which ones to read.
+- **Extract** *every* posting from an email (alert digests list many jobs) into
+  validated records, de-duplicated by company and title across job boards.
+- **Cheap re-runs:** emails already handled are skipped before any AI call, and
+  roles already scored are not scored again. Gmail rate limits are retried
+  instead of aborting the run.
+- **Add a role by hand** for anything you found outside your inbox.
+
+**Judging fit**
+- **Fit-score** each role from 0 to 100 against your profile and preferences,
+  with a rationale, missing keywords and a track.
+- **Your criteria:** ideal titles, locations, seniority, salary floor, skills and
+  dealbreakers, plus the scoring weights, score bands and extra instructions.
+  Preview the exact prompt, and rescore the board after changing them.
+
+**Writing resumes**
+- **Tailor** a resume for a role using only facts from your fact bank, then
+  **grounding-check** every claim against it. An unsupported claim is flagged and
+  blocks approval.
+- **Fit and render** the draft to a **one-page** `.docx` in a fixed house style.
+- **Build the fact bank** from a resume you already have (.docx or .pdf); vague
+  lines come back marked for you to verify.
+- Keep every version, preview it, see the grounding report, approve it, and
+  download the `.docx`. You can also attach a resume you wrote yourself.
+
+**Managing the board**
+- A **status board** (interested → applied → interviewing → offer → rejected)
+  with drag and drop, and a sortable, filterable **table**.
+- **Multi-select:** Ctrl/Cmd-click, Shift-click for a range, Space on a focused
+  card, or *Select All* on a column. A selection bar moves, archives or deletes
+  them together, with Undo for moves and archives.
+- **Archive** instead of delete: archived roles leave the board but stay out of
+  future ingests too, and live in an **Archived** view where you can restore
+  them or delete them permanently.
+- **Auto-archive** roles that have sat in Rejected for 20 days (adjustable in
+  Settings → Archiving, 0 turns it off).
+
+**Running it**
+- **Any OpenAI-compatible AI provider:** DeepSeek, OpenAI, Google Gemini,
+  OpenRouter, or a custom URL, with separate fast and writing models and a
+  built-in test.
+- A **first-run setup wizard** that won't open the board until the AI provider,
+  Gmail, profile and fact bank are in place, then a **Settings** page for all of it.
+  No file editing, no restart.
+- A **Windows app** (`JobPipeline.exe`): no Python, no console window. It opens
+  your browser, keeps your data in `%APPDATA%\JobPipeline`, and stops by itself
+  when the last tab closes.
+
+## What's next
+
+**v1 release (in progress).** Everything above is built and passes the
+automated release checks, including a smoke test of the packaged exe with a real
+tailored resume. What's left is hands-on: a Gmail sign-in on a fresh install and
+a first run on a friend's PC.
+
+**v1.1**
+- **Claude (Anthropic) as a provider.** Anthropic's OpenAI-compatible endpoint
+  doesn't support everything this app needs, so it gets its own adapter.
+- **A "verified" provider check in the wizard:** *Next* only unlocks after both
+  models pass the test.
+- **Cited facts in every resume claim.** Each fact-bank line gets a stable ID, and
+  the writer must cite the IDs behind every bullet. Code rejects a citation to a
+  fact that doesn't exist, and the fact-checker compares each claim with only the
+  facts it cites instead of the whole fact bank. That is stricter and uses fewer
+  tokens.
+- **Resume rules enforced in code, not just asked for.** Rules that are only in
+  the prompt today ("3–5 projects", "profile is 3–4 lines", "no em dashes") move
+  into the resume schema, which rejects or normalises a draft that breaks them.
+- **Schema-constrained output** on providers that support it (OpenAI's strict
+  structured outputs, Gemini's response schema). The draft is then always valid,
+  so a malformed reply no longer costs a full retry. Providers without it keep
+  today's JSON mode with validation, and a retry passes the validation error back
+  to the model.
+- An app icon.
+
+**Phase 2: a local model (research)**
+- Can a small, free-to-download model running on your own GPU match a cloud
+  model at grounded resume tailoring? The plan is to distil one from the cloud
+  model's output, train it locally on synthetic and real applications, and
+  measure it against an evaluation set.
+- If it holds up, it ships as a **bring-your-own local model** option (Ollama,
+  LM Studio and similar), so the app can run with no API key and nothing leaving
+  your machine.
 
 ## How it works
 
@@ -56,8 +167,9 @@ Two ideas hold it together:
 ## Requirements
 
 - **Python 3.10+**
-- A **DeepSeek API key** (the default LLM provider — OpenAI-compatible, cheap).
-  Swappable in `llm.py`.
+- An **API key** for any OpenAI-compatible AI provider (DeepSeek is the default
+  and cheapest; OpenAI, Google Gemini and OpenRouter are built in). Chosen in
+  Settings, not in code.
 - A **Google Cloud project** with the Gmail API enabled, for reading your alerts.
 
 ## Setup
@@ -176,8 +288,10 @@ exits instead — see below.) From there you can:
 - review the resume **preview** and the **grounding** report, **Approve**, and
   **Download .docx**;
 - **Upload** an existing `.docx`/`.pdf` resume to a role (kept as an "uploaded" version);
-- **Add a role manually**, **quick-delete** a role (× on any card/row), or
-  **run ingest** for a chosen window right from the toolbar;
+- **Add a role manually**, **archive** a role (× on any card/row, with Undo),
+  select several (Ctrl/Cmd-click, Shift-click, or *Select All* on a column) to
+  **archive, delete or move them together**, or **run ingest** for a chosen
+  window right from the toolbar;
 - open **Settings** to change your key, Gmail connection, profile, fact bank,
   ideal-job preferences, scoring criteria, or email sources — all without restarting.
 
@@ -207,13 +321,21 @@ pip install -r requirements-dev.txt
 python -m pytest -q       # offline; LLM calls are mocked
 ```
 
+After `python build_exe.py`, test the packaged app itself:
+```bash
+python smoke_exe.py          # offline: launch, first-run state, bulk actions, auto-exit
+python smoke_exe.py --live   # also fit-scores and tailors one real resume (a few cents)
+```
+Quit Job Pipeline first: the smoke test needs port 8000. `--live` copies your key,
+Gmail token, profile and fact bank into a temp folder and deletes it afterwards.
+
 ## Project structure
 
 | Path | Role |
 |------|------|
 | `schemas.py` | Pydantic contracts for every LLM output |
 | `llm.py` | One inference wrapper: model tiers, retries, JSON repair |
-| `db.py` | SQLite: jobs / resumes, dedup, migrations |
+| `db.py` | SQLite: jobs / resumes / processed emails, dedup, archive, migrations |
 | `stages/ingest.py` | Gmail → cleaned email bodies; inbox sender discovery |
 | `stages/extract.py` | email → list of `Job`s (digests → many) |
 | `stages/fitscore.py` | Job + profile → fit score; builds the rubric from settings |
@@ -230,6 +352,7 @@ python -m pytest -q       # offline; LLM calls are mocked
 | `frontend/` | The web UI: board, Settings, first-run wizard (no build step) |
 | `run_app.py` | Launcher: single instance, windowless-safe, opens your browser |
 | `jobpipe.spec` / `build_exe.py` | PyInstaller recipe and the build script |
+| `smoke_exe.py` | Tests the built exe in a clean environment (`--live` also tailors a real resume) |
 | `seed.py` | Boot helper: copies the example profile/fact bank in on a fresh install |
 | `data/*.example.md` | Templates for your profile + fact bank |
 
@@ -255,6 +378,12 @@ app folder.
   respect the job boards' terms).
 - **Dedup** is by normalized `company + title`, since the same role appears across
   boards with different tracking URLs.
+- **Delete vs archive.** A deleted role can come back: job boards repeat a posting
+  in later alert emails, and a new email isn't one the app has seen. Archive keeps
+  the role's record, so a repeat stays archived. Use archive for "never show me
+  this again" and delete for "drop the data".
+- **Gmail access expires weekly** while the Google project is in Testing mode; a
+  banner asks you to reconnect, and the board keeps working meanwhile.
 - **One-page fit** uses a dependency-free height estimator, so it runs anywhere.
   An *exact* page check (`python -m stages.fillcheck <docx>`) is optional and needs
   MS Word (`docx2pdf`) or LibreOffice installed.

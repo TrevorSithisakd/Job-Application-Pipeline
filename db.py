@@ -6,7 +6,9 @@ LEARN: SQL basics, schema design, foreign keys, the sqlite3 module,
 from __future__ import annotations
 import json
 import re
+import shutil
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from paths import DB_PATH, RESUMES_DIR
 from schemas import Job, FitScore, ResumeDraft, GroundingResult
@@ -20,7 +22,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     location TEXT, salary TEXT, deadline TEXT, url TEXT,
     fit_score INTEGER, fit_rationale TEXT, track TEXT, missing_keywords TEXT,
     status TEXT DEFAULT 'interested',   -- application pipeline column (the board)
-    ingested_at TEXT DEFAULT CURRENT_TIMESTAMP
+    ingested_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    status_changed_at TEXT,
+    archived_at TEXT
 );
 CREATE TABLE IF NOT EXISTS resumes (
     id INTEGER PRIMARY KEY,
@@ -30,6 +34,15 @@ CREATE TABLE IF NOT EXISTS resumes (
     grounding_json TEXT,           -- full GroundingResult for the dashboard
     source TEXT DEFAULT 'tailored',-- 'tailored' (pipeline) or 'uploaded' (external file)
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+-- Which alert emails ingest has already handled, so a re-run over the same
+-- window skips them instead of paying for extraction again. Keyed on the Gmail
+-- message id. Includes emails that held 0 jobs (status mail, newsletters):
+-- those cost an extract call too, and are exactly the ones `jobs` can't record.
+CREATE TABLE IF NOT EXISTS processed_emails (
+    email_id TEXT PRIMARY KEY,
+    jobs_found INTEGER,
+    processed_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 """
 
@@ -87,6 +100,11 @@ def _migrate(c: sqlite3.Connection) -> None:
         c.execute("ALTER TABLE jobs ADD COLUMN missing_keywords TEXT")
     if "status" not in jcols2:
         c.execute("ALTER TABLE jobs ADD COLUMN status TEXT DEFAULT 'interested'")
+    if "status_changed_at" not in jcols2:
+        c.execute("ALTER TABLE jobs ADD COLUMN status_changed_at TEXT")
+        c.execute("UPDATE jobs SET status_changed_at = CURRENT_TIMESTAMP")
+    if "archived_at" not in jcols2:
+        c.execute("ALTER TABLE jobs ADD COLUMN archived_at TEXT")
 
 
 def _dedup_key(job: Job) -> str:
@@ -142,6 +160,29 @@ def upsert_job(email_id: str, job: Job) -> int:
         return row[0]
 
 
+def is_email_processed(email_id: str) -> bool:
+    """True if ingest already handled this Gmail message on an earlier run."""
+    with sqlite3.connect(DB_PATH) as c:
+        row = c.execute("SELECT 1 FROM processed_emails WHERE email_id = ?",
+                        (email_id,)).fetchone()
+    return row is not None
+
+
+def mark_email_processed(email_id: str, jobs_found: int) -> None:
+    """Record that this email is done. Upsert, so marking twice is harmless —
+    a previously-failed email that succeeds on a later run just gets refreshed."""
+    with sqlite3.connect(DB_PATH) as c:
+        c.execute(
+            """
+            INSERT INTO processed_emails (email_id, jobs_found) VALUES (?, ?)
+            ON CONFLICT(email_id) DO UPDATE SET
+                jobs_found = excluded.jobs_found,
+                processed_at = CURRENT_TIMESTAMP
+            """,
+            (email_id, jobs_found),
+        )
+
+
 def set_fit(job_id: int, fit: FitScore) -> None:
     """Write the fit-score results onto an existing job row."""
     with sqlite3.connect(DB_PATH) as c:
@@ -153,26 +194,89 @@ def set_fit(job_id: int, fit: FitScore) -> None:
         )
 
 
+def _utc_stamp(now: datetime | None = None) -> str:
+    return (now or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime(
+        "%Y-%m-%d %H:%M:%S")
+
+
+def _placeholders(ids: list[int]) -> str:
+    return ",".join("?" * len(ids))
+
+
 def set_status(job_id: int, status: str) -> None:
-    """Move a job along the application board (interested/applied/…)."""
+    set_status_many([job_id], status)
+
+
+def set_status_many(ids: list[int], status: str) -> int:
+    if not ids:
+        return 0
     with sqlite3.connect(DB_PATH) as c:
-        c.execute("UPDATE jobs SET status = ? WHERE id = ?", (status, job_id))
+        cur = c.execute(
+            "UPDATE jobs SET status_changed_at = CASE WHEN status IS ? "
+            "THEN status_changed_at ELSE ? END, status = ? "
+            f"WHERE id IN ({_placeholders(ids)})",
+            (status, _utc_stamp(), status, *ids))
+        return cur.rowcount
+
+
+def archive_jobs(ids: list[int], now: datetime | None = None) -> int:
+    if not ids:
+        return 0
+    with sqlite3.connect(DB_PATH) as c:
+        cur = c.execute(
+            f"UPDATE jobs SET archived_at = ? WHERE archived_at IS NULL "
+            f"AND id IN ({_placeholders(ids)})",
+            (_utc_stamp(now), *ids))
+        return cur.rowcount
+
+
+def unarchive_jobs(ids: list[int]) -> int:
+    if not ids:
+        return 0
+    with sqlite3.connect(DB_PATH) as c:
+        cur = c.execute(
+            f"UPDATE jobs SET archived_at = NULL, status_changed_at = ? "
+            f"WHERE archived_at IS NOT NULL AND id IN ({_placeholders(ids)})",
+            (_utc_stamp(), *ids))
+        return cur.rowcount
+
+
+def sweep_rejected(days: int, now: datetime | None = None) -> int:
+    if days <= 0:
+        return 0
+    now = now or datetime.now(timezone.utc)
+    try:
+        cutoff = _utc_stamp(now - timedelta(days=days))
+    except OverflowError:
+        return 0
+    with sqlite3.connect(DB_PATH) as c:
+        cur = c.execute(
+            "UPDATE jobs SET archived_at = ? WHERE status = 'rejected' "
+            "AND archived_at IS NULL "
+            "AND COALESCE(status_changed_at, ingested_at) <= ?",
+            (_utc_stamp(now), cutoff))
+        return cur.rowcount
 
 
 def stats() -> dict:
     """Aggregate counts for the board's health strip."""
     with sqlite3.connect(DB_PATH) as c:
         j = c.execute(
-            "SELECT COUNT(*), COUNT(fit_score), MAX(fit_score) FROM jobs"
+            "SELECT COUNT(*), COUNT(fit_score), MAX(fit_score) FROM jobs "
+            "WHERE archived_at IS NULL"
         ).fetchone()
         r = c.execute(
-            "SELECT COUNT(*), COUNT(DISTINCT job_id), COALESCE(SUM(approved),0) FROM resumes"
+            "SELECT COUNT(*), COUNT(DISTINCT job_id), COALESCE(SUM(approved),0) "
+            "FROM resumes WHERE job_id IN (SELECT id FROM jobs WHERE archived_at IS NULL)"
         ).fetchone()
+        archived = c.execute(
+            "SELECT COUNT(*) FROM jobs WHERE archived_at IS NOT NULL").fetchone()[0]
         return {"jobs": j[0], "scored": j[1] or 0, "top_fit": j[2] or 0,
-                "drafts": r[0] or 0, "roles_with_drafts": r[1] or 0, "approved": r[2]}
+                "drafts": r[0] or 0, "roles_with_drafts": r[1] or 0, "approved": r[2],
+                "archived": archived}
 
 
-def all_jobs() -> list[dict]:
+def all_jobs(archived: bool = False) -> list[dict]:
     """Every job as a dict, best fit first (unscored rows sink to the bottom)."""
     with sqlite3.connect(DB_PATH) as c:
         c.row_factory = sqlite3.Row  # rows behave like dicts instead of tuples
@@ -181,7 +285,9 @@ def all_jobs() -> list[dict]:
             "(SELECT COUNT(*) FROM resumes r WHERE r.job_id = j.id) AS resume_count, "
             "(SELECT COALESCE(MAX(approved), 0) FROM resumes r WHERE r.job_id = j.id) "
             "  AS any_approved "
-            "FROM jobs j ORDER BY fit_score IS NULL, fit_score DESC"
+            "FROM jobs j WHERE (j.archived_at IS NOT NULL) = ? "
+            "ORDER BY fit_score IS NULL, fit_score DESC",
+            (1 if archived else 0,)
         ).fetchall()
         return [dict(r) for r in rows]
 
@@ -307,13 +413,21 @@ def save_uploaded_resume(job_id: int, data: bytes, ext: str = ".docx") -> tuple[
 
 def delete_job(job_id: int) -> None:
     """Delete a job, its resume rows, and its rendered resume files on disk."""
-    import shutil
+    delete_jobs([job_id])
+
+
+def delete_jobs(ids: list[int]) -> int:
+    if not ids:
+        return 0
+    marks = _placeholders(ids)
     with sqlite3.connect(DB_PATH) as c:
-        c.execute("DELETE FROM resumes WHERE job_id = ?", (job_id,))
-        c.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
-    folder = RESUMES_DIR / str(job_id)
-    if folder.exists():
-        shutil.rmtree(folder, ignore_errors=True)
+        c.execute(f"DELETE FROM resumes WHERE job_id IN ({marks})", ids)
+        deleted = c.execute(f"DELETE FROM jobs WHERE id IN ({marks})", ids).rowcount
+    for job_id in ids:
+        folder = RESUMES_DIR / str(int(job_id))
+        if folder.exists():
+            shutil.rmtree(folder, ignore_errors=True)
+    return deleted
 
 
 def set_jd_text(job_id: int, jd_text: str) -> None:

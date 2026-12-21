@@ -10,7 +10,9 @@ Run it via the launcher (run_app.py / run_app.bat), or directly:
 from __future__ import annotations
 import copy
 import json
+import sqlite3
 import threading
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
@@ -37,22 +39,44 @@ seed.ensure_files()
 
 import llm
 import pipeline
-from schemas import (AppSettings, EmailSource, Job, JobPreferences,
-                     ScoringRubric)
+from schemas import (AppSettings, ArchiveSettings, BulkJobAction, EmailSource,
+                     Job, JobPreferences, ScoringRubric, StatusUpdate)
 from stages import factbank, fitscore, ingest
 from stages.tailor import tailor_job
 
 db.init()          # schema + grounding migration
 
-app = FastAPI(title="Job Application Pipeline")
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    try:
+        db.sweep_rejected(settings.load().auto_archive_rejected_days)
+    except (OverflowError, sqlite3.Error) as e:
+        print(f"[auto-archive skipped] {type(e).__name__}: {e}")
+    yield
+
+
+app = FastAPI(title="Job Application Pipeline", lifespan=_lifespan)
 
 DOCX_MEDIA = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
 @app.get("/api/jobs")
-def list_jobs() -> list[dict]:
+def list_jobs(archived: bool = False) -> list[dict]:
     """All jobs, best fit first — the board / table."""
-    return db.all_jobs()
+    return db.all_jobs(archived=archived)
+
+
+@app.post("/api/jobs/bulk")
+def bulk_jobs(payload: BulkJobAction) -> dict:
+    if payload.action == "archive":
+        affected = db.archive_jobs(payload.ids)
+    elif payload.action == "unarchive":
+        affected = db.unarchive_jobs(payload.ids)
+    elif payload.action == "delete":
+        affected = db.delete_jobs(payload.ids)
+    else:
+        affected = db.set_status_many(payload.ids, payload.status)
+    return {"affected": affected}
 
 
 @app.get("/api/health")
@@ -109,10 +133,6 @@ def create_job(payload: NewJob) -> dict:
     except Exception:
         pass   # a thin JD can fail scoring; the row still lands on the board
     return db.get_job_row(job_id)
-
-
-class StatusUpdate(BaseModel):
-    status: str
 
 
 @app.put("/api/jobs/{job_id}/status")
@@ -369,6 +389,7 @@ def get_settings() -> dict:
         "rubric": s.rubric.model_dump(),
         "email_sources": [e.model_dump() for e in s.email_sources],
         "sources_configured": s.sources_configured,
+        "auto_archive_rejected_days": s.auto_archive_rejected_days,
         # What ingest would query right now — the built-in fallback list when
         # nothing is configured, so the pane can show what it is defaulting to.
         "effective_sources": settings.sender_values(),
@@ -543,6 +564,14 @@ def provider_models() -> dict:
 def provider_test() -> dict:
     """One tiny call through each tier, reported separately."""
     return llm.test_tiers()
+
+
+@app.put("/api/settings/archive")
+def set_archive_settings(payload: ArchiveSettings) -> dict:
+    s = settings.load()
+    s.auto_archive_rejected_days = payload.auto_archive_rejected_days
+    settings.save(s)
+    return {"auto_archive_rejected_days": s.auto_archive_rejected_days}
 
 
 @app.put("/api/settings/preferences")
